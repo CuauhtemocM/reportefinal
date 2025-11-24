@@ -1,0 +1,30 @@
+total_amount
+total_trx
+llamadas_cc
+aht_promedio_cc
+share_tier_Tier 2
+share_tier_Tier 3
+antiguedad_categoria_181-365d
+antiguedad_categoria_31-60d
+antiguedad_categoria_61-180d
+usertype_DIGITAL
+usertype_HYBRID
+gender_male
+occupation_Alimentos & Hospitalidad
+occupation_Asalariado (Privado)
+occupation_Autoempleo/Independiente
+occupation_Comercio/Retail
+occupation_Construcción/Oficios
+occupation_Dueño/Empresario
+occupation_Educación (trabajo)
+occupation_Estudiante
+occupation_Hogar
+occupation_Jubilado/Pensionado
+occupation_Manufactura
+occupation_Otro/No especificado
+occupation_Salud (trabajo)
+occupation_Sector Público
+occupation_Servicios Personales (Belleza)
+occupation_Servicios Técnicos/Rep.
+occupation_Transporte/Logística
+creationflow_POS
