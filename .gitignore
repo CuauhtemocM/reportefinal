@@ -45,10 +45,11 @@ ENV/
 # Streamlit
 .streamlit/
 
-# Data files (large files - uncomment if you want to exclude)
-# ReferenceFiles/*.csv
-# processed_data/
-# data/
+# Data files (large files - excluded due to size limits)
+ReferenceFiles/*.csv
+ReferenceFiles/**/*.csv
+processed_data/
+data/
 
 # Database files
 *.duckdb

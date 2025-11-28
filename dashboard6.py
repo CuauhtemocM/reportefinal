@@ -59,9 +59,10 @@ from src.layout import (
     sidebar_title, sidebar_page_navigation, sidebar_filters, sidebar_info,
     page_header, section_header, kpi_summary_cards,
     chart_container, two_column_charts, three_column_charts,
-    file_uploader_section, styled_dataframe, top_n_table,
+    styled_dataframe, top_n_table,
     success_message, error_message, info_message, warning_message,
-    loading_spinner, vertical_space, divider, get_color_scheme, strategy_card
+    loading_spinner, vertical_space, divider, get_color_scheme, strategy_card,
+    page_data_source_info, render_page_footer_data_source
 )
 
 # Get color scheme for styling
@@ -645,6 +646,7 @@ def plot_mexican_state_map(
 ) -> go.Figure:
     """
     Create a choropleth map of Mexico showing states colored by metric.
+    Uses GeoJSON for actual state shapes with white background.
     
     Args:
         user_df: User DataFrame with state column
@@ -654,11 +656,17 @@ def plot_mexican_state_map(
     Returns:
         Plotly figure object for the map
     """
+    import requests
+    import json
+    
     if state_col not in user_df.columns:
         raise ValueError(f"State column '{state_col}' not found in DataFrame")
     
-    # Get state mapping
+    # Get state mapping (code to full name)
     state_mapping = get_mexican_state_mapping()
+    
+    # Reverse mapping (full name to code) for GeoJSON matching
+    name_to_code = {v: k for k, v in state_mapping.items()}
     
     # Aggregate data by state based on metric
     if metric == "User Count":
@@ -689,100 +697,82 @@ def plot_mexican_state_map(
     else:
         raise ValueError(f"Invalid metric: {metric}. Must be 'User Count', 'Churn Rate', or 'Risk Percentage'")
     
-    # Convert state codes to full names
+    # Convert state codes to full names for display
     state_data['state_name'] = state_data[state_col].map(state_mapping)
-    # Handle unknown codes - keep original code if not found
     state_data['state_name'] = state_data['state_name'].fillna(state_data[state_col])
     
-    # Create state centroids for Mexico (approximate coordinates)
-    # Using approximate centroids since we don't have GeoJSON
-    mexico_state_centroids = {
-        'Estado de México': {'lat': 19.4969, 'lon': -99.7233},
-        'Nuevo León': {'lat': 25.5922, 'lon': -100.0000},
-        'Veracruz': {'lat': 19.1738, 'lon': -96.1342},
-        'Jalisco': {'lat': 20.6597, 'lon': -103.3496},
-        'Baja California': {'lat': 30.8406, 'lon': -115.2838},
-        'Ciudad de México': {'lat': 19.4326, 'lon': -99.1332},
-        'Puebla': {'lat': 19.0414, 'lon': -98.2063},
-        'Tamaulipas': {'lat': 23.7363, 'lon': -99.1419},
-        'Sonora': {'lat': 29.0953, 'lon': -110.9540},
-        'Chihuahua': {'lat': 28.6353, 'lon': -106.0889},
-        'Coahuila': {'lat': 27.0586, 'lon': -101.7066},
-        'Chiapas': {'lat': 16.7569, 'lon': -93.1292},
-        'Guanajuato': {'lat': 21.0160, 'lon': -101.2574},
-        'Sinaloa': {'lat': 25.1721, 'lon': -107.4655},
-        'Guerrero': {'lat': 17.4392, 'lon': -99.5451},
-        'Michoacán': {'lat': 19.5665, 'lon': -101.7068},
-        'Yucatán': {'lat': 20.6843, 'lon': -89.0943},
-        'San Luis Potosí': {'lat': 22.1565, 'lon': -100.9855},
-        'Quintana Roo': {'lat': 19.1817, 'lon': -88.4016},
-        'Hidalgo': {'lat': 20.0911, 'lon': -98.7624},
-        'Tabasco': {'lat': 18.0000, 'lon': -92.9000},
-        'Durango': {'lat': 24.0277, 'lon': -104.6538},
-        'Querétaro': {'lat': 20.5888, 'lon': -100.3899},
-        'Morelos': {'lat': 18.6813, 'lon': -99.1013},
-        'Oaxaca': {'lat': 17.0732, 'lon': -96.7266},
-        'Aguascalientes': {'lat': 21.8853, 'lon': -102.2916},
-        'Tlaxcala': {'lat': 19.3182, 'lon': -98.2378},
-        'Colima': {'lat': 19.2452, 'lon': -103.7241},
-        'Zacatecas': {'lat': 22.7709, 'lon': -102.5832},
-        'Baja California Sur': {'lat': 24.1426, 'lon': -110.3128},
-        'Campeche': {'lat': 19.8301, 'lon': -90.5349}
+    # Load Mexico GeoJSON from URL
+    geojson_url = "https://raw.githubusercontent.com/angelnmara/geojson/master/mexicoHigh.json"
+    try:
+        response = requests.get(geojson_url, timeout=10)
+        mexico_geojson = response.json()
+    except Exception as e:
+        raise ValueError(f"Could not load Mexico GeoJSON: {str(e)}")
+    
+    # Create mapping from GeoJSON state names to our data
+    # The GeoJSON uses 'name' property for state names
+    geojson_name_mapping = {
+        'Aguascalientes': 'AG', 'Baja California': 'BC', 'Baja California Sur': 'BS',
+        'Campeche': 'CM', 'Chiapas': 'CS', 'Chihuahua': 'CH', 'Coahuila de Zaragoza': 'CO',
+        'Coahuila': 'CO', 'Colima': 'CL', 'Durango': 'DG', 'Guanajuato': 'GT',
+        'Guerrero': 'GR', 'Hidalgo': 'HG', 'Jalisco': 'JA', 'México': 'MX',
+        'Mexico': 'MX', 'Estado de México': 'MX', 'Michoacán de Ocampo': 'MI',
+        'Michoacán': 'MI', 'Morelos': 'MO', 'Nayarit': 'NA', 'Nuevo León': 'NL',
+        'Oaxaca': 'OA', 'Puebla': 'PU', 'Querétaro': 'QE', 'Quintana Roo': 'QR',
+        'San Luis Potosí': 'SL', 'Sinaloa': 'SI', 'Sonora': 'SO', 'Tabasco': 'TB',
+        'Tamaulipas': 'TM', 'Tlaxcala': 'TL', 'Veracruz de Ignacio de la Llave': 'VE',
+        'Veracruz': 'VE', 'Yucatán': 'YU', 'Zacatecas': 'ZA',
+        'Ciudad de México': 'DF', 'Distrito Federal': 'DF'
     }
     
-    # Add coordinates to state data
-    state_data['lat'] = state_data['state_name'].map(lambda x: mexico_state_centroids.get(x, {}).get('lat', 23.6345))
-    state_data['lon'] = state_data['state_name'].map(lambda x: mexico_state_centroids.get(x, {}).get('lon', -102.5528))
+    # Add state code to GeoJSON features for matching
+    for feature in mexico_geojson['features']:
+        geojson_name = feature['properties'].get('name', '')
+        feature['properties']['state_code'] = geojson_name_mapping.get(geojson_name, geojson_name)
     
-    # Create scatter map with bubble sizes proportional to value
-    fig = go.Figure()
-    
-    # Add scatter points for each state
-    fig.add_trace(go.Scattergeo(
-        lon=state_data['lon'],
-        lat=state_data['lat'],
-        text=state_data['state_name'] + '<br>' + value_name + ': ' + state_data['value'].astype(str),
-        mode='markers+text',
-        marker=dict(
-            size=state_data['value'] / state_data['value'].max() * 50 + 10,  # Scale marker size
-            color=state_data['value'],
-            colorscale=color_scale,
-            showscale=True,
-            colorbar=dict(title=value_name),
-            line=dict(width=1, color='white')
+    # Create the choropleth map
+    fig = go.Figure(go.Choropleth(
+        geojson=mexico_geojson,
+        locations=state_data[state_col],
+        z=state_data['value'],
+        featureidkey="properties.state_code",
+        colorscale=color_scale,
+        colorbar=dict(
+            title=dict(text=value_name, font=dict(color="#000000")),
+            tickfont=dict(color="#000000")
         ),
-        name=value_name,
-        hovertemplate='<b>%{text}</b><extra></extra>'
+        hovertemplate="<b>%{customdata[0]}</b><br>" + value_name + ": %{z}<extra></extra>",
+        customdata=state_data[['state_name']].values,
+        marker_line_color='white',
+        marker_line_width=1
     ))
     
-    # Update layout for Mexico
-    fig.update_geos(
-        center=dict(lat=23.6345, lon=-102.5528),  # Center of Mexico
-        projection_scale=4.5,
-        visible=True,
-        resolution=50,
-        showcountries=True,
-        countrycolor="gray",
-        showocean=True,
-        oceancolor="lightblue",
-        showlakes=True,
-        lakecolor="lightblue",
-        showrivers=True,
-        rivercolor="lightblue"
-    )
-    
+    # Update layout for clean white background
     fig.update_layout(
         title=dict(
             text=f"Mexican States - {value_name}",
             x=0.5,
-            font=dict(size=18)
+            xanchor="center",
+            font=dict(size=16, color="#003366")
         ),
         geo=dict(
-            scope='world',
-            lonaxis_range=[-120, -85],
-            lataxis_range=[14, 33]
+            scope='north america',
+            showframe=False,
+            showcoastlines=True,
+            coastlinecolor="#CCCCCC",
+            showland=True,
+            landcolor="#FFFFFF",
+            showocean=True,
+            oceancolor="#FFFFFF",
+            showlakes=False,
+            showcountries=True,
+            countrycolor="#CCCCCC",
+            fitbounds="locations",
+            bgcolor="#FFFFFF"
         ),
-        height=600,
+        paper_bgcolor="#FFFFFF",
+        plot_bgcolor="#FFFFFF",
+        height=400,
         margin=dict(l=0, r=0, t=50, b=0)
     )
     
@@ -800,7 +790,7 @@ def plot_monthly_churn_increase_from_preprocessed(
     """Plot monthly churn rate % trend from pre-processed data."""
     if len(monthly_churn_df) == 0:
         return {
-            "title": {"text": "Monthly Churn Rate Increase", "left": "center"},
+            "title": {"text": "Monthly Churn Rate Trend", "left": "center"},
             "xAxis": {"type": "category", "data": []},
             "yAxis": {"type": "value", "name": "Churn Rate (%)"},
             "series": [{"type": "line", "data": []}]
@@ -813,54 +803,105 @@ def plot_monthly_churn_increase_from_preprocessed(
     months = [str(m.strftime('%Y-%m')) for m in monthly_churn_df['month']]
     churn_rates = monthly_churn_df['churn_rate_pct'].round(2).tolist()
     
-    # Calculate changes if not present
-    if 'change' not in monthly_churn_df.columns:
-        monthly_churn_df['change'] = monthly_churn_df['churn_rate_pct'].diff()
-    changes = monthly_churn_df['change'].round(2).tolist()
+    # Calculate trend direction for each point
+    # Red (#e63946) for increase, Green (#2a9d8f) for decrease
+    data_with_colors = []
+    for i, rate in enumerate(churn_rates):
+        if i == 0:
+            color = "#e63946"  # First point - default red
+        else:
+            if rate > churn_rates[i-1]:
+                color = "#e63946"  # Red - bad (churn increased)
+            else:
+                color = "#2a9d8f"  # Green - good (churn decreased)
+        
+        data_with_colors.append({
+            "value": rate,
+            "itemStyle": {"color": color, "borderColor": "#FFFFFF", "borderWidth": 2}
+        })
     
-    # Create annotations for KPI indicators
-    mark_points = []
-    for i, change in enumerate(changes[1:], 1):
-        if pd.notna(change):
-            mark_points.append({
-                "name": f"{'↑' if change > 0 else '↓'} {abs(change):.2f}%",
-                "coord": [i, churn_rates[i]],
-                "itemStyle": {"color": "#DC3545" if change > 0 else "#28A745"}
-            })
+    # Determine overall trend color for line (based on last change)
+    if len(churn_rates) >= 2:
+        overall_trend_up = churn_rates[-1] > churn_rates[-2]
+        line_color = "#e63946" if overall_trend_up else "#2a9d8f"
+        area_color_start = "rgba(230, 57, 70, 0.25)" if overall_trend_up else "rgba(42, 157, 143, 0.25)"
+        area_color_end = "rgba(230, 57, 70, 0.02)" if overall_trend_up else "rgba(42, 157, 143, 0.02)"
+    else:
+        line_color = "#e63946"
+        area_color_start = "rgba(230, 57, 70, 0.25)"
+        area_color_end = "rgba(230, 57, 70, 0.02)"
     
     return {
+        "backgroundColor": "#FFFFFF",
         "title": {
-            "text": "Monthly Churn Rate Increase",
+            "text": "Monthly Churn Rate Trend",
             "left": "center",
-            "textStyle": {"fontSize": 16, "fontWeight": "bold"}
+            "top": 10,
+            "textStyle": {
+                "fontSize": 15,
+                "fontWeight": "600",
+                "color": "#003366"
+            }
         },
         "tooltip": {
             "trigger": "axis",
-            "formatter": "{b}<br/>{a}: {c}%"
+            "backgroundColor": "rgba(255, 255, 255, 0.95)",
+            "borderColor": "#e0e0e0",
+            "borderWidth": 1,
+            "textStyle": {"color": "#333"},
+            "formatter": "<b>{b}</b><br/>Churn Rate: <b>{c}%</b>"
         },
         "xAxis": {
             "type": "category",
             "data": months,
-            "axisLabel": {"rotate": 45}
+            "axisLabel": {
+                "rotate": 45,
+                "color": "#666",
+                "fontSize": 11
+            },
+            "axisLine": {"lineStyle": {"color": "#e0e0e0"}},
+            "axisTick": {"show": False}
         },
         "yAxis": {
             "type": "value",
             "name": "Churn Rate (%)",
-            "axisLabel": {"formatter": "{value}%"}
+            "nameTextStyle": {"color": "#666", "fontSize": 11},
+            "axisLabel": {
+                "formatter": "{value}%",
+                "color": "#666",
+                "fontSize": 11
+            },
+            "axisLine": {"show": False},
+            "splitLine": {"lineStyle": {"color": "#f0f0f0", "type": "dashed"}}
         },
         "series": [{
             "name": "Churn Rate",
             "type": "line",
-            "data": churn_rates,
-            "smooth": True,
-            "itemStyle": {"color": "#E74C3C"},
-            "lineStyle": {"width": 3},
-            "markPoint": {
-                "data": mark_points,
-                "label": {"show": True, "position": "top"}
+            "data": data_with_colors,
+            "smooth": False,
+            "symbol": "circle",
+            "symbolSize": 8,
+            "lineStyle": {
+                "width": 3,
+                "color": line_color
+            },
+            "areaStyle": {
+                "color": {
+                    "type": "linear",
+                    "x": 0, "y": 0, "x2": 0, "y2": 1,
+                    "colorStops": [
+                        {"offset": 0, "color": area_color_start},
+                        {"offset": 1, "color": area_color_end}
+                    ]
+                }
             }
         }],
-        "grid": {"left": "10%", "right": "10%", "bottom": "15%"}
+        "grid": {
+            "left": "8%",
+            "right": "5%",
+            "bottom": "18%",
+            "top": "60"
+        }
     }
 
 
@@ -882,7 +923,7 @@ def plot_monthly_churn_with_ml_prediction(
     """
     if len(monthly_churn_df) == 0:
         return {
-            "title": {"text": "Monthly Churn Rate with ML Prediction", "left": "center"},
+            "title": {"text": "Monthly Churn Rate with ML Prediction", "left": "center", "textStyle": {"color": "#003366"}},
             "xAxis": {"type": "category", "data": []},
             "yAxis": {"type": "value", "name": "Churn Rate (%)"},
             "series": [{"type": "line", "data": []}]
@@ -929,61 +970,100 @@ def plot_monthly_churn_with_ml_prediction(
     
     # Add predicted month to data
     all_months = months + [str(next_month.strftime('%Y-%m'))]
-    all_churn_rates = churn_rates + [float(round(predicted_churn_rate, 2))]
     
-    # Create annotations for KPI indicators (historical only)
-    mark_points = []
-    for i, change in enumerate(changes[1:], 1):
-        if pd.notna(change):
-            mark_points.append({
-                "name": f"{'↑' if change > 0 else '↓'} {abs(float(change)):.2f}%",
-                "coord": [i, float(churn_rates[i])],
-                "itemStyle": {"color": "#DC3545" if change > 0 else "#28A745"}
-            })
+    # Create data with individual colors: red for increase, green for decrease
+    data_with_colors = []
+    for i, rate in enumerate(churn_rates):
+        if i == 0:
+            color = "#E74C3C"  # First point - default red
+        else:
+            if rate > churn_rates[i-1]:
+                color = "#E74C3C"  # Red - churn increased (bad)
+            else:
+                color = "#2a9d8f"  # Green - churn decreased (good)
+        
+        data_with_colors.append({
+            "value": rate,
+            "itemStyle": {"color": color}
+        })
     
-    # Add marker for predicted month
-    predicted_index = len(months)  # Index of predicted month
-    mark_points.append({
-        "name": "Predicted",
-        "coord": [predicted_index, float(round(predicted_churn_rate, 2))],
-        "itemStyle": {"color": "#FF9800"},
+    # Add predicted point with blue color and diamond shape
+    data_with_colors.append({
+        "value": float(round(predicted_churn_rate, 2)),
+        "itemStyle": {"color": "#003366"},
         "symbol": "diamond",
-        "symbolSize": 15
+        "symbolSize": 12
     })
     
     return {
+        "backgroundColor": "#FFFFFF",
         "title": {
             "text": "Monthly Churn Rate with ML Prediction",
             "left": "center",
-            "textStyle": {"fontSize": 16, "fontWeight": "bold"}
+            "top": 10,
+            "textStyle": {
+                "fontSize": 15,
+                "fontWeight": "600",
+                "color": "#003366"
+            }
         },
         "tooltip": {
             "trigger": "axis",
-            "formatter": "{b}<br/>{a}: {c}%"
+            "backgroundColor": "rgba(255, 255, 255, 0.95)",
+            "borderColor": "#e0e0e0",
+            "borderWidth": 1,
+            "textStyle": {"color": "#333"},
+            "formatter": "<b>{b}</b><br/>Churn Rate: <b>{c}%</b>"
         },
         "xAxis": {
             "type": "category",
             "data": all_months,
-            "axisLabel": {"rotate": 45}
+            "axisLabel": {
+                "rotate": 45,
+                "color": "#666",
+                "fontSize": 11
+            },
+            "axisLine": {"lineStyle": {"color": "#e0e0e0"}},
+            "axisTick": {"show": False}
         },
         "yAxis": {
             "type": "value",
             "name": "Churn Rate (%)",
-            "axisLabel": {"formatter": "{value}%"}
+            "nameTextStyle": {"color": "#666", "fontSize": 11},
+            "axisLabel": {
+                "formatter": "{value}%",
+                "color": "#666",
+                "fontSize": 11
+            },
+            "axisLine": {"show": False},
+            "splitLine": {"lineStyle": {"color": "#f0f0f0", "type": "dashed"}}
         },
         "series": [{
             "name": "Churn Rate",
             "type": "line",
-            "data": all_churn_rates,
-            "smooth": True,
+            "data": data_with_colors,
+            "smooth": False,
+            "symbol": "circle",
+            "symbolSize": 8,
             "itemStyle": {"color": "#E74C3C"},
-            "lineStyle": {"width": 3},
-            "markPoint": {
-                "data": mark_points,
-                "label": {"show": True, "position": "top"}
+            "lineStyle": {"width": 3, "color": "#E74C3C"},
+            "areaStyle": {
+                "color": {
+                    "type": "linear",
+                    "x": 0, "y": 0, "x2": 0, "y2": 1,
+                    "colorStops": [
+                        {"offset": 0, "color": "rgba(231, 76, 60, 0.25)"},
+                        {"offset": 1, "color": "rgba(231, 76, 60, 0.02)"}
+                    ]
+                }
             }
         }],
-        "grid": {"left": "10%", "right": "10%", "bottom": "15%"}
+        "grid": {
+            "left": "8%",
+            "right": "5%",
+            "bottom": "18%",
+            "top": "60"
+        }
     }
 
 
@@ -994,25 +1074,25 @@ def plot_total_users_tendency_with_strategies(
     debug: bool = False
 ) -> Dict:
     """
-    Plot total users tendency with strategy predictions based on churn trend.
+    Plot monthly churned users count with strategy predictions.
     
-    Similar structure to plot_monthly_churn_with_ml_prediction() but shows total users
-    instead of churn rate, and predicts based on month-by-month churn percentage change trend.
+    Shows the number of users who churned each month and predicts future churn counts.
+    Strategies reduce the churned user count by their percentage.
     
     Args:
-        monthly_churn: Pre-processed monthly churn DataFrame with 'month', 'total_users', 'churn_rate_pct' columns
+        monthly_churn: Pre-processed monthly churn DataFrame with 'month', 'churned_users', 'total_users', 'churn_rate_pct' columns
         strategies: List of strategy dicts with 'name' and 'reduction_pct' (default: None)
         future_months: Number of future months to predict (default: 6)
         debug: If True, print debug information
         
     Returns:
-        ECharts options dict for line chart with historical total users + strategy predictions
+        ECharts options dict for line chart with historical churned users + strategy predictions
     """
     if monthly_churn is None or len(monthly_churn) == 0:
         return {
-            "title": {"text": "Total Users Tendency", "left": "center"},
+            "title": {"text": "Monthly Churned Users", "left": "center"},
             "xAxis": {"type": "category", "data": []},
-            "yAxis": {"type": "value", "name": "Total Users"},
+            "yAxis": {"type": "value", "name": "Churned Users"},
             "series": []
         }
     
@@ -1020,31 +1100,32 @@ def plot_total_users_tendency_with_strategies(
     if monthly_churn['month'].dtype != 'datetime64[ns]':
         monthly_churn['month'] = pd.to_datetime(monthly_churn['month'])
     
-    # Prepare historical data
+    # Prepare historical data - use churned_users instead of total_users
     months = [str(m.strftime('%Y-%m')) for m in monthly_churn['month']]
-    total_users = [int(users) for users in monthly_churn['total_users'].tolist()]
+    churned_users = [int(users) for users in monthly_churn['churned_users'].tolist()]
     
-    # Calculate percentage change in churn rate (trend)
-    if 'change_pct' not in monthly_churn.columns:
-        # Calculate percentage change in churn rate
-        monthly_churn['change_pct'] = monthly_churn['churn_rate_pct'].pct_change() * 100
-    
-    # Calculate average churn change trend from last 3 months
-    recent_changes = monthly_churn['change_pct'].tail(3).dropna()
-    if len(recent_changes) > 0:
-        avg_churn_change_pct = float(recent_changes.mean())
+    # Calculate average churned users trend from last 3 months
+    if len(churned_users) >= 2:
+        # Calculate month-over-month changes in churned users
+        changes = []
+        for i in range(1, len(churned_users)):
+            if churned_users[i-1] > 0:
+                change_pct = ((churned_users[i] - churned_users[i-1]) / churned_users[i-1]) * 100
+                changes.append(change_pct)
+        
+        # Use last 3 months average trend
+        recent_changes = changes[-3:] if len(changes) >= 3 else changes
+        avg_churn_trend_pct = float(sum(recent_changes) / len(recent_changes)) if recent_changes else 0.0
     else:
-        avg_churn_change_pct = 0.0  # No change if can't calculate
+        avg_churn_trend_pct = 0.0
     
     if debug:
-        print(f"[DEBUG] Average churn change trend: {avg_churn_change_pct:.2f}%")
-        print(f"[DEBUG] Last month total users: {total_users[-1]}")
-        print(f"[DEBUG] Last month churn rate: {monthly_churn['churn_rate_pct'].iloc[-1]:.2f}%")
+        print(f"[DEBUG] Average churned users trend: {avg_churn_trend_pct:.2f}%")
+        print(f"[DEBUG] Last month churned users: {churned_users[-1]}")
     
     # Get last month's data
     last_month = monthly_churn['month'].max()
-    last_total_users = total_users[-1]
-    last_churn_rate_pct = float(monthly_churn['churn_rate_pct'].iloc[-1])
+    last_churned_users = churned_users[-1]
     
     # Generate future month labels
     future_month_labels = []
@@ -1055,134 +1136,80 @@ def plot_total_users_tendency_with_strategies(
     all_months = months + future_month_labels
     
     # Calculate baseline predictions (without strategies)
+    # Project churned user counts based on trend
     baseline_predictions = []
-    current_total = last_total_users
-    current_churn_rate = last_churn_rate_pct
+    current_churned = last_churned_users
     
     for i in range(future_months):
-        # Predict churn rate based on trend with cap to prevent unrealistic compounding
-        # Reduce trend impact to make baseline less aggressive
-        change_in_pp = current_churn_rate * (avg_churn_change_pct / 100) * 0.3  # Scale down by 70%
-        capped_change = min(change_in_pp, 2.0)  # Cap at 2 percentage points increase (reduced from 5)
-        predicted_churn_rate = current_churn_rate + capped_change
-        # Cap monthly churn rate at realistic maximum (25%)
-        predicted_churn_rate = max(0, min(25, predicted_churn_rate))
+        # Apply trend with dampening to prevent unrealistic compounding
+        change = current_churned * (avg_churn_trend_pct / 100) * 0.5  # Dampen by 50%
+        # Cap maximum change per month
+        change = max(-current_churned * 0.3, min(change, current_churned * 0.3))
+        predicted_churned = current_churned + change
+        predicted_churned = max(0, predicted_churned)  # Can't be negative
         
-        # Calculate predicted total users
-        predicted_churned = current_total * predicted_churn_rate / 100
-        predicted_total = current_total - predicted_churned
-        
-        baseline_predictions.append(int(max(0, predicted_total)))
-        
-        # Update for next iteration
-        current_total = predicted_total
-        current_churn_rate = predicted_churn_rate
+        baseline_predictions.append(int(predicted_churned))
+        current_churned = predicted_churned
     
-    # Create mark points for historical percentage changes (BEFORE using in historical_series)
-    mark_points = []
-    if 'change' in monthly_churn.columns:
-        changes = monthly_churn['change'].tolist()
-        for i, change in enumerate(changes[1:], 1):  # Skip first (no change)
-            if pd.notna(change):
-                # Calculate percentage change in total users
-                if i > 0 and total_users[i-1] > 0:
-                    user_change_pct = ((total_users[i] - total_users[i-1]) / total_users[i-1]) * 100
-                    mark_points.append({
-                        "name": f"{'↑' if user_change_pct > 0 else '↓'} {abs(user_change_pct):.1f}%",
-                        "coord": [i, int(total_users[i])],
-                        "itemStyle": {"color": "#DC3545" if user_change_pct < 0 else "#28A745"}
-                    })
-    
-    # Add marker for start of predictions
-    if len(months) > 0:
-        mark_points.append({
-            "name": "Predictions Start",
-            "coord": [len(months) - 1, int(total_users[-1])],
-            "itemStyle": {"color": "#FF9800"},
-            "symbol": "diamond",
-            "symbolSize": 12
-        })
-    
-    # Historical series (solid line) with mark points
+    # Historical series (solid line, sharp, no balloons)
     historical_series = {
-        "name": "Historical Baseline",
+        "name": "Historical",
         "type": "line",
-        "data": total_users,  # Only historical data, no padding
-        "itemStyle": {"color": "#5DADE2"},  # Cyan/light blue
-        "lineStyle": {"width": 3, "type": "solid"},
-        "smooth": True,
-        "markPoint": {
-            "data": mark_points,
-            "label": {"show": True, "position": "top"}
-        } if mark_points else None
+        "data": churned_users,
+        "itemStyle": {"color": "#003366"},  # Navy blue
+        "lineStyle": {"width": 2, "type": "solid"},
+        "smooth": False,
+        "symbol": "circle",
+        "symbolSize": 6
     }
-    # Remove markPoint if None to avoid errors
-    if historical_series.get("markPoint") is None:
-        del historical_series["markPoint"]
     
-    # Baseline prediction series (dashed line, gray)
-    # Connect from last historical point to predictions
+    # Baseline prediction series (dotted line, red - shows what happens without intervention)
     baseline_prediction_series = {
         "name": "Predicted Baseline",
         "type": "line",
-        "data": [None] * (len(months) - 1) + [last_total_users] + baseline_predictions,
-        "itemStyle": {"color": "#95A5A6"},  # Gray
-        "lineStyle": {"width": 2, "type": "dashed"}
+        "data": [None] * (len(months) - 1) + [last_churned_users] + baseline_predictions,
+        "itemStyle": {"color": "#E74C3C"},  # Red
+        "lineStyle": {"width": 2, "type": "dotted"},
+        "symbol": "circle",
+        "symbolSize": 5
     }
     
     # Default strategies if none provided
     if strategies is None:
         strategies = []
     
-    # Calculate strategy-modified predictions
-    strategy_series = []
-    strategy_color_map = {
-        "Strategy for Calls": "#3498DB",  # Blue
-        "Strategy for Transaction": "#2C3E50",  # Darker blue
-        "All together": "#27AE60",  # Green
-    }
+    # Calculate COMBINED strategy effect (single line that accumulates all selected strategies)
+    # Sum up all strategy reduction percentages
+    total_reduction_pct = sum(s['reduction_pct'] for s in strategies)
     
-    for strategy in strategies:
-        reduction_pct = strategy['reduction_pct']
-        strategy_name = strategy['name']
-        
-        # Calculate strategy predictions
+    strategy_series = []
+    if total_reduction_pct > 0:
+        # Calculate combined strategy predictions
         strategy_predictions = []
-        current_total = last_total_users
-        current_churn_rate = last_churn_rate_pct
+        current_churned = last_churned_users
         
         for i in range(future_months):
-            # Predict churn rate based on trend with cap to prevent unrealistic compounding
-            # Use same reduced trend as baseline
-            change_in_pp = current_churn_rate * (avg_churn_change_pct / 100) * 0.3  # Scale down by 70%
-            capped_change = min(change_in_pp, 2.0)  # Cap at 2 percentage points increase
-            predicted_churn_rate = current_churn_rate + capped_change
-            # Cap monthly churn rate at realistic maximum (25%)
-            predicted_churn_rate = max(0, min(25, predicted_churn_rate))
+            # Apply same trend as baseline
+            change = current_churned * (avg_churn_trend_pct / 100) * 0.5
+            change = max(-current_churned * 0.3, min(change, current_churned * 0.3))
+            predicted_churned = current_churned + change
             
-            # Apply strategy reduction - 2% strategy = 1 percentage point reduction (subtle but noticeable)
-            strategy_churn_rate = max(0, predicted_churn_rate - (reduction_pct / 2))
+            # Apply combined strategy reduction
+            reduced_churned = predicted_churned * (1 - total_reduction_pct / 100)
+            reduced_churned = max(0, reduced_churned)
             
-            # Calculate predicted total users with strategy
-            strategy_churned = current_total * strategy_churn_rate / 100
-            strategy_total = current_total - strategy_churned
-            
-            strategy_predictions.append(int(max(0, strategy_total)))
-            
-            # Update for next iteration
-            current_total = strategy_total
-            current_churn_rate = strategy_churn_rate
+            strategy_predictions.append(int(reduced_churned))
+            current_churned = reduced_churned
         
-        # Get color for strategy
-        color = strategy_color_map.get(strategy_name, "#E74C3C")
-        
-        # Connect strategy line from last historical point to predictions
+        # Single combined strategy line (green, dashed)
         strategy_series.append({
-            "name": strategy_name,
+            "name": "With Strategy",
             "type": "line",
-            "data": [None] * (len(months) - 1) + [last_total_users] + strategy_predictions,
-            "itemStyle": {"color": color},
-            "lineStyle": {"width": 2, "type": "dashed"}
+            "data": [None] * (len(months) - 1) + [last_churned_users] + strategy_predictions,
+            "itemStyle": {"color": "#27AE60"},  # Green
+            "lineStyle": {"width": 2, "type": "dashed"},
+            "symbol": "circle",
+            "symbolSize": 5
         })
     
     # Combine all series
@@ -1192,38 +1219,51 @@ def plot_total_users_tendency_with_strategies(
         all_series.extend(strategy_series)
     
     # Build legend
-    legend_data = ["Historical Baseline"]
+    legend_data = ["Historical"]
     if len(strategies) > 0:
         legend_data.append("Predicted Baseline")
-        legend_data.extend([s["name"] for s in strategy_series])
+        if strategy_series:
+            legend_data.append("With Strategy")
     
     return {
+        "backgroundColor": "#FFFFFF",
         "title": {
-            "text": "Total Users Tendency",
+            "text": "Monthly Churned Users",
             "left": "center",
-            "textStyle": {"fontSize": 16, "fontWeight": "bold"}
+            "top": 10,
+            "textStyle": {"fontSize": 15, "fontWeight": "600", "color": "#003366"}
         },
         "tooltip": {
             "trigger": "axis",
-            "formatter": "{b}<br/>{a}: {c}"
+            "backgroundColor": "rgba(255, 255, 255, 0.95)",
+            "borderColor": "#e0e0e0",
+            "borderWidth": 1,
+            "textStyle": {"color": "#333"},
+            "formatter": "{b}<br/>{a}: <b>{c}</b> users"
         },
         "legend": {
             "data": legend_data,
-            "top": "10%"
+            "top": "12%",
+            "textStyle": {"fontSize": 11, "color": "#666"}
         },
         "xAxis": {
             "type": "category",
             "data": all_months,
-            "axisLabel": {"rotate": 45},
+            "axisLabel": {"rotate": 45, "color": "#666", "fontSize": 11},
+            "axisLine": {"lineStyle": {"color": "#e0e0e0"}},
+            "axisTick": {"show": False},
             "boundaryGap": False
         },
         "yAxis": {
             "type": "value",
-            "name": "Total Users",
-            "axisLabel": {"formatter": "{value}"}
+            "name": "Churned Users",
+            "nameTextStyle": {"color": "#666", "fontSize": 11},
+            "axisLabel": {"formatter": "{value}", "color": "#666", "fontSize": 11},
+            "axisLine": {"show": False},
+            "splitLine": {"lineStyle": {"color": "#f0f0f0", "type": "dashed"}}
         },
         "series": all_series,
-        "grid": {"left": "10%", "right": "10%", "bottom": "15%"}
+        "grid": {"left": "8%", "right": "5%", "bottom": "18%", "top": "18%", "containLabel": True}
     }
 
 
@@ -1486,29 +1526,895 @@ def plot_churn_cause_analysis(churned_df: pd.DataFrame, debug: bool = False) -> 
         "title": {
             "text": "Churn Cause Analysis",
             "left": "center",
-            "textStyle": {"fontSize": 16, "fontWeight": "bold"}
+            "top": 5,
+            "textStyle": {
+                "fontSize": 15,
+                "fontWeight": "bold",
+                "color": "#003366"
+            }
         },
         "tooltip": {
             "trigger": "axis",
+            "axisPointer": {"type": "shadow"},
             "formatter": "{b}<br/>Count: {c}"
+        },
+        "grid": {
+            "left": "8%",
+            "right": "5%",
+            "bottom": "12%",
+            "top": "40",
+            "containLabel": True
         },
         "xAxis": {
             "type": "category",
             "data": features,
-            "axisLabel": {"rotate": 45}
+            "axisLabel": {
+                "rotate": 30,
+                "fontSize": 11,
+                "color": "#333333",
+                "interval": 0
+            },
+            "axisTick": {"alignWithLabel": True},
+            "axisLine": {"lineStyle": {"color": "#CCCCCC"}}
         },
         "yAxis": {
             "type": "value",
-            "name": "Count of Churned Users",
-            "axisLabel": {"formatter": "{value}"}
+            "name": "Churned Users",
+            "nameLocation": "middle",
+            "nameGap": 50,
+            "nameTextStyle": {"fontSize": 11, "color": "#666666"},
+            "axisLabel": {"fontSize": 10, "color": "#666666"},
+            "splitLine": {"lineStyle": {"color": "#F0F0F0"}},
+            "axisLine": {"lineStyle": {"color": "#CCCCCC"}}
         },
         "series": [{
             "name": "Count",
             "type": "bar",
             "data": bar_data,
-            "itemStyle": {"color": "#E74C3C"}
+            "itemStyle": {
+                "color": "#E74C3C",
+                "borderRadius": [4, 4, 0, 0]
+            },
+            "barWidth": "50%"
         }],
-        "grid": {"left": "10%", "right": "10%", "bottom": "20%"}
+        "backgroundColor": "#FFFFFF"
+    }
+    
+    return options
+
+
+def plot_risk_level_distribution(df: pd.DataFrame, debug: bool = False) -> Dict:
+    """
+    Plot risk level distribution showing counts of Low/Medium/High risk users.
+    
+    Args:
+        df: DataFrame with user data and xgb_probability/churn_probability column
+        debug: If True, print debug information
+        
+    Returns:
+        ECharts options dict for bar chart
+    """
+    # Detect probability column
+    prob_col = 'xgb_probability' if 'xgb_probability' in df.columns else 'churn_probability'
+    
+    if prob_col not in df.columns:
+        return {
+            "title": {"text": "Risk Level Distribution - No Data", "left": "center"},
+            "xAxis": {"type": "category", "data": []},
+            "yAxis": {"type": "value", "name": "User Count"},
+            "series": [{"type": "bar", "data": []}],
+            "grid": {"left": "8%", "right": "5%", "bottom": "12%", "top": "40", "containLabel": True}
+        }
+    
+    # Categorize risk levels
+    risk_bins = [0, 0.3, 0.6, 1.0]
+    risk_labels = ['Low Risk', 'Medium Risk', 'High Risk']
+    
+    df['risk_level'] = pd.cut(
+        df[prob_col],
+        bins=risk_bins,
+        labels=risk_labels,
+        include_lowest=True
+    )
+    
+    # Count by risk level
+    risk_counts = df['risk_level'].value_counts().reindex(risk_labels).fillna(0).astype(int)
+    total = risk_counts.sum()
+    
+    if debug:
+        print(f"[DEBUG] Risk level distribution: {dict(risk_counts)}")
+    
+    # Create bar data with labels
+    bar_data = []
+    colors = ['#27AE60', '#F39C12', '#E74C3C']  # Green, Orange, Red
+    
+    for i, (level, count) in enumerate(risk_counts.items()):
+        pct = (count / total * 100) if total > 0 else 0
+        bar_data.append({
+            "value": int(count),
+            "itemStyle": {"color": colors[i]},
+            "label": {
+                "show": True,
+                "position": "top",
+                "formatter": f"{int(count):,}\n({pct:.1f}%)"
+            }
+        })
+    
+    options = {
+        "title": {
+            "text": "Risk Level Distribution",
+            "left": "center",
+            "top": 5,
+            "textStyle": {
+                "fontSize": 15,
+                "fontWeight": "bold",
+                "color": "#003366"
+            }
+        },
+        "tooltip": {
+            "trigger": "axis",
+            "axisPointer": {"type": "shadow"},
+            "formatter": "{b}<br/>Count: {c}"
+        },
+        "grid": {
+            "left": "8%",
+            "right": "5%",
+            "bottom": "12%",
+            "top": "40",
+            "containLabel": True
+        },
+        "xAxis": {
+            "type": "category",
+            "data": risk_labels,
+            "axisLabel": {
+                "rotate": 0,
+                "fontSize": 11,
+                "color": "#333333",
+                "interval": 0
+            },
+            "axisTick": {"alignWithLabel": True},
+            "axisLine": {"lineStyle": {"color": "#CCCCCC"}}
+        },
+        "yAxis": {
+            "type": "value",
+            "name": "User Count",
+            "nameLocation": "middle",
+            "nameGap": 50,
+            "nameTextStyle": {"fontSize": 11, "color": "#666666"},
+            "axisLabel": {"fontSize": 10, "color": "#666666"},
+            "splitLine": {"lineStyle": {"color": "#F0F0F0"}},
+            "axisLine": {"lineStyle": {"color": "#CCCCCC"}}
+        },
+        "series": [{
+            "name": "Count",
+            "type": "bar",
+            "data": bar_data,
+            "barWidth": "50%",
+            "itemStyle": {
+                "borderRadius": [8, 8, 0, 0]
+            }
+        }],
+        "backgroundColor": "#FFFFFF"
+    }
+    
+    return options
+
+
+def plot_tier_distribution(df: pd.DataFrame, debug: bool = False) -> Dict:
+    """
+    Plot tier distribution showing counts of users by share_tier.
+    
+    Args:
+        df: DataFrame with user data and share_tier column
+        debug: If True, print debug information
+        
+    Returns:
+        ECharts options dict for bar chart
+    """
+    if 'share_tier' not in df.columns:
+        return {
+            "title": {"text": "Tier Distribution - No Data", "left": "center"},
+            "xAxis": {"type": "category", "data": []},
+            "yAxis": {"type": "value", "name": "User Count"},
+            "series": [{"type": "bar", "data": []}],
+            "grid": {"left": "8%", "right": "5%", "bottom": "12%", "top": "40", "containLabel": True}
+        }
+    
+    # Count by tier
+    tier_counts = df['share_tier'].value_counts().sort_index()
+    total = tier_counts.sum()
+    
+    if debug:
+        print(f"[DEBUG] Tier distribution: {dict(tier_counts)}")
+    
+    # Define colors for tiers (gradient from light to dark blue)
+    tier_colors = {
+        'Tier 1': '#1a5276',  # Dark blue
+        'Tier 2': '#2874a6',
+        'Tier 3': '#3498db',
+        'Tier 4': '#5dade2',
+        'Tier 5': '#85c1e9',  # Light blue
+    }
+    
+    # Create bar data with labels
+    bar_data = []
+    tier_labels = tier_counts.index.tolist()
+    
+    for tier in tier_labels:
+        count = tier_counts[tier]
+        pct = (count / total * 100) if total > 0 else 0
+        color = tier_colors.get(tier, '#3498DB')  # Default blue if tier not in map
+        bar_data.append({
+            "value": int(count),
+            "itemStyle": {"color": color},
+            "label": {
+                "show": True,
+                "position": "top",
+                "formatter": f"{int(count):,}\n({pct:.1f}%)"
+            }
+        })
+    
+    options = {
+        "title": {
+            "text": "Tier Distribution",
+            "left": "center",
+            "top": 5,
+            "textStyle": {
+                "fontSize": 15,
+                "fontWeight": "bold",
+                "color": "#003366"
+            }
+        },
+        "tooltip": {
+            "trigger": "axis",
+            "axisPointer": {"type": "shadow"},
+            "formatter": "{b}<br/>Count: {c}"
+        },
+        "grid": {
+            "left": "8%",
+            "right": "5%",
+            "bottom": "12%",
+            "top": "40",
+            "containLabel": True
+        },
+        "xAxis": {
+            "type": "category",
+            "data": tier_labels,
+            "axisLabel": {
+                "rotate": 0,
+                "fontSize": 11,
+                "color": "#333333",
+                "interval": 0
+            },
+            "axisTick": {"alignWithLabel": True},
+            "axisLine": {"lineStyle": {"color": "#CCCCCC"}}
+        },
+        "yAxis": {
+            "type": "value",
+            "name": "User Count",
+            "nameLocation": "middle",
+            "nameGap": 50,
+            "nameTextStyle": {"fontSize": 11, "color": "#666666"},
+            "axisLabel": {"fontSize": 10, "color": "#666666"},
+            "splitLine": {"lineStyle": {"color": "#F0F0F0"}},
+            "axisLine": {"lineStyle": {"color": "#CCCCCC"}}
+        },
+        "series": [{
+            "name": "Count",
+            "type": "bar",
+            "data": bar_data,
+            "barWidth": "50%",
+            "itemStyle": {
+                "borderRadius": [8, 8, 0, 0]
+            }
+        }],
+        "backgroundColor": "#FFFFFF"
+    }
+    
+    return options
+
+
+def plot_age_by_risk_distribution(df: pd.DataFrame, group_by: str = "risk", debug: bool = False) -> Dict:
+    """
+    Plot age group distribution segmented by risk level or tier (grouped bar chart).
+    
+    Args:
+        df: DataFrame with user data, age column, and xgb_probability/churn_probability
+        group_by: "risk" for risk levels, "tier" for tier distribution
+        debug: If True, print debug information
+        
+    Returns:
+        ECharts options dict for grouped bar chart
+    """
+    # Detect probability column
+    prob_col = 'xgb_probability' if 'xgb_probability' in df.columns else 'churn_probability'
+    
+    # Detect age column
+    age_col = None
+    for col in ['age', 'edad', 'Age']:
+        if col in df.columns:
+            age_col = col
+            break
+    
+    if age_col is None:
+        return {
+            "title": {"text": "Age Distribution - No Data", "left": "center"},
+            "xAxis": {"type": "category", "data": []},
+            "yAxis": {"type": "value", "name": "User Count"},
+            "series": [],
+            "grid": {"left": "8%", "right": "5%", "bottom": "12%", "top": "60", "containLabel": True}
+        }
+    
+    # Define age groups
+    age_bins = [0, 25, 35, 45, 55, 65, 200]
+    age_labels = ['18-25', '26-35', '36-45', '46-55', '56-65', '65+']
+    
+    # Categorize ages
+    df['age_group'] = pd.cut(
+        df[age_col],
+        bins=age_bins,
+        labels=age_labels,
+        include_lowest=True
+    )
+    
+    # Determine grouping based on group_by parameter
+    if group_by == "tier" and 'share_tier' in df.columns:
+        # Get actual tier labels from data
+        group_labels = sorted(df['share_tier'].dropna().unique().tolist())
+        group_col = 'share_tier'
+        title_suffix = "Tier"
+        # Dynamic colors for tiers (blue gradient)
+        tier_color_palette = ['#1a5276', '#2874a6', '#3498db', '#5dade2', '#85c1e9', '#aed6f1']
+        group_colors = {label: tier_color_palette[i % len(tier_color_palette)] for i, label in enumerate(group_labels)}
+    else:
+        # Risk level grouping
+        risk_bins = [0, 0.3, 0.6, 1.0]
+        group_labels = ['Low Risk', 'Medium Risk', 'High Risk']
+        df['risk_level'] = pd.cut(
+            df[prob_col],
+            bins=risk_bins,
+            labels=group_labels,
+            include_lowest=True
+        )
+        group_col = 'risk_level'
+        title_suffix = "Risk Level"
+        group_colors = {
+            'Low Risk': '#27AE60',
+            'Medium Risk': '#F39C12',
+            'High Risk': '#E74C3C'
+        }
+    
+    # Create cross-tabulation
+    cross_tab = pd.crosstab(df['age_group'], df[group_col])
+    
+    # Ensure all group labels are present
+    for label in group_labels:
+        if label not in cross_tab.columns:
+            cross_tab[label] = 0
+    cross_tab = cross_tab[group_labels]  # Reorder columns
+    
+    if debug:
+        print(f"[DEBUG] Age by {title_suffix} cross-tab:\n{cross_tab}")
+    
+    # Create series for each group
+    series = []
+    for label in group_labels:
+        series.append({
+            "name": str(label),
+            "type": "bar",
+            "data": cross_tab[label].tolist(),
+            "itemStyle": {
+                "color": group_colors.get(label, '#666666'),
+                "borderRadius": [4, 4, 0, 0]
+            },
+            "barGap": "10%"
+        })
+    
+    options = {
+        "title": {
+            "text": f"Age Distribution by {title_suffix}",
+            "left": "center",
+            "top": 5,
+            "textStyle": {
+                "fontSize": 15,
+                "fontWeight": "bold",
+                "color": "#003366"
+            }
+        },
+        "tooltip": {
+            "trigger": "axis",
+            "axisPointer": {"type": "shadow"}
+        },
+        "legend": {
+            "data": [str(l) for l in group_labels],
+            "top": 30,
+            "textStyle": {"fontSize": 10, "color": "#666"}
+        },
+        "grid": {
+            "left": "8%",
+            "right": "5%",
+            "bottom": "12%",
+            "top": "80",
+            "containLabel": True
+        },
+        "xAxis": {
+            "type": "category",
+            "data": age_labels,
+            "axisLabel": {
+                "rotate": 0,
+                "fontSize": 11,
+                "color": "#333333",
+                "interval": 0
+            },
+            "axisTick": {"alignWithLabel": True},
+            "axisLine": {"lineStyle": {"color": "#CCCCCC"}}
+        },
+        "yAxis": {
+            "type": "value",
+            "name": "User Count",
+            "nameLocation": "middle",
+            "nameGap": 50,
+            "nameTextStyle": {"fontSize": 11, "color": "#666666"},
+            "axisLabel": {"fontSize": 10, "color": "#666666"},
+            "splitLine": {"lineStyle": {"color": "#F0F0F0"}},
+            "axisLine": {"lineStyle": {"color": "#CCCCCC"}}
+        },
+        "series": series,
+        "backgroundColor": "#FFFFFF"
+    }
+    
+    return options
+
+
+def plot_gender_by_risk_distribution(df: pd.DataFrame, group_by: str = "risk", debug: bool = False) -> Dict:
+    """
+    Plot gender distribution segmented by risk level or tier (grouped bar chart).
+    
+    Args:
+        df: DataFrame with user data, gender column, and xgb_probability/churn_probability
+        group_by: "risk" for risk levels, "tier" for tier distribution
+        debug: If True, print debug information
+        
+    Returns:
+        ECharts options dict for grouped bar chart
+    """
+    # Detect probability column
+    prob_col = 'xgb_probability' if 'xgb_probability' in df.columns else 'churn_probability'
+    
+    # Detect gender column
+    gender_col = None
+    for col in ['gender', 'Gender', 'sexo', 'Sexo']:
+        if col in df.columns:
+            gender_col = col
+            break
+    
+    if gender_col is None:
+        return {
+            "title": {"text": "Gender Distribution - No Data", "left": "center"},
+            "xAxis": {"type": "category", "data": []},
+            "yAxis": {"type": "value", "name": "User Count"},
+            "series": [],
+            "grid": {"left": "8%", "right": "5%", "bottom": "12%", "top": "60", "containLabel": True}
+        }
+    
+    # Normalize gender values
+    df['gender_normalized'] = df[gender_col].str.lower().str.strip()
+    df['gender_normalized'] = df['gender_normalized'].map(
+        lambda x: 'Male' if x in ['male', 'm', 'masculino', 'hombre'] else 
+                  ('Female' if x in ['female', 'f', 'femenino', 'mujer'] else 'Other')
+    )
+    gender_labels = ['Male', 'Female']
+    
+    # Determine grouping based on group_by parameter
+    if group_by == "tier" and 'share_tier' in df.columns:
+        # Get actual tier labels from data
+        group_labels = sorted(df['share_tier'].dropna().unique().tolist())
+        group_col = 'share_tier'
+        title_suffix = "Tier"
+        # Dynamic colors for tiers (blue gradient)
+        tier_color_palette = ['#1a5276', '#2874a6', '#3498db', '#5dade2', '#85c1e9', '#aed6f1']
+        group_colors = {label: tier_color_palette[i % len(tier_color_palette)] for i, label in enumerate(group_labels)}
+    else:
+        # Risk level grouping
+        risk_bins = [0, 0.3, 0.6, 1.0]
+        group_labels = ['Low Risk', 'Medium Risk', 'High Risk']
+        df['risk_level'] = pd.cut(
+            df[prob_col],
+            bins=risk_bins,
+            labels=group_labels,
+            include_lowest=True
+        )
+        group_col = 'risk_level'
+        title_suffix = "Risk Level"
+        group_colors = {
+            'Low Risk': '#27AE60',
+            'Medium Risk': '#F39C12',
+            'High Risk': '#E74C3C'
+        }
+    
+    # Create cross-tabulation
+    cross_tab = pd.crosstab(df['gender_normalized'], df[group_col])
+    
+    # Filter to just Male/Female
+    cross_tab = cross_tab.reindex(gender_labels).fillna(0)
+    
+    # Ensure all group labels are present
+    for label in group_labels:
+        if label not in cross_tab.columns:
+            cross_tab[label] = 0
+    cross_tab = cross_tab[group_labels]
+    
+    if debug:
+        print(f"[DEBUG] Gender by {title_suffix} cross-tab:\n{cross_tab}")
+    
+    # Create series for each group
+    series = []
+    for label in group_labels:
+        series.append({
+            "name": str(label),
+            "type": "bar",
+            "data": cross_tab[label].tolist(),
+            "itemStyle": {
+                "color": group_colors.get(label, '#666666'),
+                "borderRadius": [4, 4, 0, 0]
+            },
+            "barGap": "10%"
+        })
+    
+    options = {
+        "title": {
+            "text": f"Gender Distribution by {title_suffix}",
+            "left": "center",
+            "top": 5,
+            "textStyle": {
+                "fontSize": 15,
+                "fontWeight": "bold",
+                "color": "#003366"
+            }
+        },
+        "tooltip": {
+            "trigger": "axis",
+            "axisPointer": {"type": "shadow"}
+        },
+        "legend": {
+            "data": [str(l) for l in group_labels],
+            "top": 30,
+            "textStyle": {"fontSize": 10, "color": "#666"}
+        },
+        "grid": {
+            "left": "8%",
+            "right": "5%",
+            "bottom": "12%",
+            "top": "80",
+            "containLabel": True
+        },
+        "xAxis": {
+            "type": "category",
+            "data": gender_labels,
+            "axisLabel": {
+                "rotate": 0,
+                "fontSize": 11,
+                "color": "#333333",
+                "interval": 0
+            },
+            "axisTick": {"alignWithLabel": True},
+            "axisLine": {"lineStyle": {"color": "#CCCCCC"}}
+        },
+        "yAxis": {
+            "type": "value",
+            "name": "User Count",
+            "nameLocation": "middle",
+            "nameGap": 50,
+            "nameTextStyle": {"fontSize": 11, "color": "#666666"},
+            "axisLabel": {"fontSize": 10, "color": "#666666"},
+            "splitLine": {"lineStyle": {"color": "#F0F0F0"}},
+            "axisLine": {"lineStyle": {"color": "#CCCCCC"}}
+        },
+        "series": series,
+        "backgroundColor": "#FFFFFF"
+    }
+    
+    return options
+
+
+def plot_transaction_amount_by_risk_distribution(df: pd.DataFrame, group_by: str = "risk", debug: bool = False) -> Dict:
+    """
+    Plot transaction amount ranges segmented by risk level or tier (grouped bar chart).
+    
+    Args:
+        df: DataFrame with user data, total_amount column, and xgb_probability/churn_probability
+        group_by: "risk" for risk levels, "tier" for tier distribution
+        debug: If True, print debug information
+        
+    Returns:
+        ECharts options dict for grouped bar chart
+    """
+    # Detect probability column
+    prob_col = 'xgb_probability' if 'xgb_probability' in df.columns else 'churn_probability'
+    
+    # Detect amount column
+    amount_col = None
+    for col in ['total_amount', 'Total_Amount', 'amount', 'monto_total']:
+        if col in df.columns:
+            amount_col = col
+            break
+    
+    if amount_col is None:
+        return {
+            "title": {"text": "Transaction Amount Distribution - No Data", "left": "center"},
+            "xAxis": {"type": "category", "data": []},
+            "yAxis": {"type": "value", "name": "User Count"},
+            "series": [],
+            "grid": {"left": "8%", "right": "5%", "bottom": "12%", "top": "60", "containLabel": True}
+        }
+    
+    # Define amount ranges
+    amount_bins = [0, 5000, 25000, 100000, float('inf')]
+    amount_labels = ['$0-5K', '$5K-25K', '$25K-100K', '$100K+']
+    
+    df['amount_range'] = pd.cut(
+        df[amount_col],
+        bins=amount_bins,
+        labels=amount_labels,
+        include_lowest=True
+    )
+    
+    # Determine grouping based on group_by parameter
+    if group_by == "tier" and 'share_tier' in df.columns:
+        # Get actual tier labels from data
+        group_labels = sorted(df['share_tier'].dropna().unique().tolist())
+        group_col = 'share_tier'
+        title_suffix = "Tier"
+        # Dynamic colors for tiers (blue gradient)
+        tier_color_palette = ['#1a5276', '#2874a6', '#3498db', '#5dade2', '#85c1e9', '#aed6f1']
+        group_colors = {label: tier_color_palette[i % len(tier_color_palette)] for i, label in enumerate(group_labels)}
+    else:
+        # Risk level grouping
+        risk_bins = [0, 0.3, 0.6, 1.0]
+        group_labels = ['Low Risk', 'Medium Risk', 'High Risk']
+        df['risk_level'] = pd.cut(
+            df[prob_col],
+            bins=risk_bins,
+            labels=group_labels,
+            include_lowest=True
+        )
+        group_col = 'risk_level'
+        title_suffix = "Risk Level"
+        group_colors = {
+            'Low Risk': '#27AE60',
+            'Medium Risk': '#F39C12',
+            'High Risk': '#E74C3C'
+        }
+    
+    # Create cross-tabulation
+    cross_tab = pd.crosstab(df['amount_range'], df[group_col])
+    
+    # Ensure all amount ranges are present
+    cross_tab = cross_tab.reindex(amount_labels).fillna(0)
+    
+    # Ensure all group labels are present
+    for label in group_labels:
+        if label not in cross_tab.columns:
+            cross_tab[label] = 0
+    cross_tab = cross_tab[group_labels]
+    
+    if debug:
+        print(f"[DEBUG] Transaction Amount by {title_suffix} cross-tab:\n{cross_tab}")
+    
+    # Create series for each group
+    series = []
+    for label in group_labels:
+        series.append({
+            "name": str(label),
+            "type": "bar",
+            "data": cross_tab[label].tolist(),
+            "itemStyle": {
+                "color": group_colors.get(label, '#666666'),
+                "borderRadius": [4, 4, 0, 0]
+            },
+            "barGap": "10%"
+        })
+    
+    options = {
+        "title": {
+            "text": f"Transaction Amount by {title_suffix}",
+            "left": "center",
+            "top": 5,
+            "textStyle": {
+                "fontSize": 15,
+                "fontWeight": "bold",
+                "color": "#003366"
+            }
+        },
+        "tooltip": {
+            "trigger": "axis",
+            "axisPointer": {"type": "shadow"}
+        },
+        "legend": {
+            "data": [str(l) for l in group_labels],
+            "top": 30,
+            "textStyle": {"fontSize": 10, "color": "#666"}
+        },
+        "grid": {
+            "left": "8%",
+            "right": "5%",
+            "bottom": "12%",
+            "top": "80",
+            "containLabel": True
+        },
+        "xAxis": {
+            "type": "category",
+            "data": amount_labels,
+            "axisLabel": {
+                "rotate": 0,
+                "fontSize": 11,
+                "color": "#333333",
+                "interval": 0
+            },
+            "axisTick": {"alignWithLabel": True},
+            "axisLine": {"lineStyle": {"color": "#CCCCCC"}}
+        },
+        "yAxis": {
+            "type": "value",
+            "name": "User Count",
+            "nameLocation": "middle",
+            "nameGap": 50,
+            "nameTextStyle": {"fontSize": 11, "color": "#666666"},
+            "axisLabel": {"fontSize": 10, "color": "#666666"},
+            "splitLine": {"lineStyle": {"color": "#F0F0F0"}},
+            "axisLine": {"lineStyle": {"color": "#CCCCCC"}}
+        },
+        "series": series,
+        "backgroundColor": "#FFFFFF"
+    }
+    
+    return options
+
+
+def plot_top_occupations_by_risk_distribution(df: pd.DataFrame, group_by: str = "risk", debug: bool = False) -> Dict:
+    """
+    Plot top 5 occupations segmented by risk level or tier (vertical grouped bar chart).
+    
+    Args:
+        df: DataFrame with user data, occupation column, and xgb_probability/churn_probability
+        group_by: "risk" for risk levels, "tier" for tier distribution
+        debug: If True, print debug information
+        
+    Returns:
+        ECharts options dict for vertical grouped bar chart
+    """
+    # Detect probability column
+    prob_col = 'xgb_probability' if 'xgb_probability' in df.columns else 'churn_probability'
+    
+    # Detect occupation column
+    occupation_col = None
+    for col in ['occupation', 'Occupation', 'ocupacion', 'Ocupacion']:
+        if col in df.columns:
+            occupation_col = col
+            break
+    
+    if occupation_col is None:
+        return {
+            "title": {"text": "Top 5 Occupations - No Data", "left": "center"},
+            "xAxis": {"type": "category", "data": []},
+            "yAxis": {"type": "value", "name": "User Count"},
+            "series": [],
+            "grid": {"left": "8%", "right": "5%", "bottom": "25%", "top": "80", "containLabel": True}
+        }
+    
+    # Get top 5 occupations by total count
+    top_occupations = df[occupation_col].value_counts().head(5).index.tolist()
+    
+    # Filter to top 5 occupations
+    df_top = df[df[occupation_col].isin(top_occupations)].copy()
+    
+    # Determine grouping based on group_by parameter
+    if group_by == "tier" and 'share_tier' in df_top.columns:
+        # Get actual tier labels from data
+        group_labels = sorted(df_top['share_tier'].dropna().unique().tolist())
+        group_col = 'share_tier'
+        title_suffix = "Tier"
+        # Dynamic colors for tiers (blue gradient)
+        tier_color_palette = ['#1a5276', '#2874a6', '#3498db', '#5dade2', '#85c1e9', '#aed6f1']
+        group_colors = {label: tier_color_palette[i % len(tier_color_palette)] for i, label in enumerate(group_labels)}
+    else:
+        # Risk level grouping
+        risk_bins = [0, 0.3, 0.6, 1.0]
+        group_labels = ['Low Risk', 'Medium Risk', 'High Risk']
+        df_top['risk_level'] = pd.cut(
+            df_top[prob_col],
+            bins=risk_bins,
+            labels=group_labels,
+            include_lowest=True
+        )
+        group_col = 'risk_level'
+        title_suffix = "Risk Level"
+        group_colors = {
+            'Low Risk': '#27AE60',
+            'Medium Risk': '#F39C12',
+            'High Risk': '#E74C3C'
+        }
+    
+    # Create cross-tabulation
+    cross_tab = pd.crosstab(df_top[occupation_col], df_top[group_col])
+    
+    # Reindex to top 5 order
+    cross_tab = cross_tab.reindex(top_occupations).fillna(0)
+    
+    # Ensure all group labels are present
+    for label in group_labels:
+        if label not in cross_tab.columns:
+            cross_tab[label] = 0
+    cross_tab = cross_tab[group_labels]
+    
+    if debug:
+        print(f"[DEBUG] Top 5 Occupations by {title_suffix} cross-tab:\n{cross_tab}")
+    
+    # Create series for each group
+    series = []
+    for label in group_labels:
+        series.append({
+            "name": str(label),
+            "type": "bar",
+            "data": cross_tab[label].tolist(),
+            "itemStyle": {
+                "color": group_colors.get(label, '#666666'),
+                "borderRadius": [4, 4, 0, 0]
+            },
+            "barGap": "10%"
+        })
+    
+    options = {
+        "title": {
+            "text": f"Top 5 Occupations by {title_suffix}",
+            "left": "center",
+            "top": 5,
+            "textStyle": {
+                "fontSize": 15,
+                "fontWeight": "bold",
+                "color": "#003366"
+            }
+        },
+        "tooltip": {
+            "trigger": "axis",
+            "axisPointer": {"type": "shadow"}
+        },
+        "legend": {
+            "data": [str(l) for l in group_labels],
+            "top": 30,
+            "textStyle": {"fontSize": 10, "color": "#666"}
+        },
+        "grid": {
+            "left": "8%",
+            "right": "5%",
+            "bottom": "25%",
+            "top": "80",
+            "containLabel": True
+        },
+        "xAxis": {
+            "type": "category",
+            "data": cross_tab.index.tolist(),
+            "axisLabel": {
+                "rotate": 25,
+                "fontSize": 9,
+                "color": "#333333",
+                "interval": 0
+            },
+            "axisTick": {"alignWithLabel": True},
+            "axisLine": {"lineStyle": {"color": "#CCCCCC"}}
+        },
+        "yAxis": {
+            "type": "value",
+            "name": "User Count",
+            "nameLocation": "middle",
+            "nameGap": 50,
+            "nameTextStyle": {"fontSize": 11, "color": "#666666"},
+            "axisLabel": {"fontSize": 10, "color": "#666666"},
+            "splitLine": {"lineStyle": {"color": "#F0F0F0"}},
+            "axisLine": {"lineStyle": {"color": "#CCCCCC"}}
+        },
+        "series": series,
+        "backgroundColor": "#FFFFFF"
     }
     
     return options
@@ -1575,7 +2481,7 @@ def plot_monthly_avg_amount_per_user_from_preprocessed(
     """Plot average transaction amount per user trend from pre-processed data."""
     if len(monthly_metrics_df) == 0:
         return {
-            "title": {"text": "Monthly Avg Amount per User", "left": "center"},
+            "title": {"text": "Monthly Average Amount", "left": "center"},
             "xAxis": {"type": "category", "data": []},
             "yAxis": {"type": "value", "name": "Amount"},
             "series": [{"type": "line", "data": []}]
@@ -1589,7 +2495,7 @@ def plot_monthly_avg_amount_per_user_from_preprocessed(
             monthly_metrics_df['avg_amount_per_user'] = monthly_metrics_df['total_amount'] / monthly_metrics_df['unique_users']
         else:
             return {
-                "title": {"text": "Monthly Avg Amount per User", "left": "center"},
+                "title": {"text": "Monthly Average Amount", "left": "center"},
                 "xAxis": {"type": "category", "data": []},
                 "yAxis": {"type": "value", "name": "Amount"},
                 "series": [{"type": "line", "data": []}]
@@ -1603,7 +2509,7 @@ def plot_monthly_avg_amount_per_user_from_preprocessed(
     
     return {
         "title": {
-            "text": f"Monthly Avg Amount per User (Avg Increase: {avg_increase:.2f}%)",
+            "text": f"Monthly Average Amount (Avg Increase: {avg_increase:.2f}%)",
             "left": "center",
             "textStyle": {"fontSize": 16, "fontWeight": "bold"}
         },
@@ -1622,7 +2528,7 @@ def plot_monthly_avg_amount_per_user_from_preprocessed(
             "axisLabel": {"formatter": "${value}"}
         },
         "series": [{
-            "name": "Avg Amount per User",
+            "name": "Average Amount",
             "type": "line",
             "data": amounts,
             "smooth": True,
@@ -1760,6 +2666,516 @@ def get_date_range_for_filter(df: pd.DataFrame, transaction_df: Optional[pd.Data
     return min_date, max_date, has_transaction_data
 
 
+def render_button_selector(options: List[str], key: str, default_index: int = 0) -> str:
+    """
+    Render a horizontal button-based selector to replace st.radio.
+    
+    Args:
+        options: List of option strings to display
+        key: Session state key for storing selection
+        default_index: Default selected option index
+        
+    Returns:
+        Selected option string
+    """
+    # Initialize session state if not exists
+    if key not in st.session_state:
+        st.session_state[key] = default_index
+    
+    # Get current selection and handle type conversion
+    current_value = st.session_state[key]
+    
+    # Convert to index if it's a string (from old st.radio implementation)
+    if isinstance(current_value, str):
+        # Try to find the string in options
+        if current_value in options:
+            current_index = options.index(current_value)
+        else:
+            # String not found, use default
+            current_index = default_index
+    elif isinstance(current_value, int):
+        # It's already an int, validate range
+        if 0 <= current_value < len(options):
+            current_index = current_value
+        else:
+            # Out of range, use default
+            current_index = default_index
+    else:
+        # Unknown type, use default
+        current_index = default_index
+    
+    # Ensure current_index is valid and update session_state
+    if current_index < 0 or current_index >= len(options):
+        current_index = default_index
+    
+    # Always store as int in session_state
+    st.session_state[key] = current_index
+    
+    # Simplified horizontal button layout with CSS flexbox centering
+    selected_option = options[current_index]
+    
+    # Add comprehensive CSS for flexbox layout and button styling
+    st.markdown(f"""
+    <style>
+    /* Center button container within parent using flexbox */
+    .element-container:has(button[key*="_btn_"]) {{
+        display: flex !important;
+        flex-direction: row !important;
+        flex-wrap: nowrap !important;
+        justify-content: center !important;
+        align-items: center !important;
+        gap: 0.5rem !important;
+        margin-top: 0.25rem !important;
+        margin-bottom: 0 !important;
+        width: 100% !important;
+    }}
+    
+    /* Make Streamlit's button wrapper containers inline */
+    .element-container:has(button[key*="_btn_"]) > div {{
+        display: inline-block !important;
+        margin: 0 !important;
+        width: auto !important;
+    }}
+    
+    /* Button styling - prevent all wrapping and size to content */
+    button[key*="_btn_"],
+    button[key*="_btn_"] > div,
+    button[key*="_btn_"] > div > div,
+    button[key*="_btn_"] > div > div > p,
+    button[key*="_btn_"] > p,
+    button[key*="_btn_"] > span,
+    button[key*="_btn_"] * {{
+        padding: 0.25rem 0.6rem !important;
+        font-size: 0.7rem !important;
+        min-height: auto !important;
+        height: auto !important;
+        line-height: 1.2 !important;
+        white-space: nowrap !important;
+        width: auto !important;
+        max-width: fit-content !important;
+        min-width: fit-content !important;
+        flex-shrink: 0 !important;
+        overflow: visible !important;
+        text-overflow: clip !important;
+        word-break: keep-all !important;
+        word-wrap: normal !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+    }}
+    </style>
+    """, unsafe_allow_html=True)
+    
+    # Render buttons directly with CSS flexbox centering (no column wrapper)
+    # Create columns for buttons to force horizontal layout
+    if len(options) > 1:
+        # Create pattern: [button, separator, button, separator, ...]
+        col_ratios = []
+        for i in range(len(options)):
+            col_ratios.append(1)  # Button column
+            if i < len(options) - 1:
+                col_ratios.append(0.1)  # Separator column
+        cols = st.columns(col_ratios)
+    else:
+        cols = st.columns([1])
+    
+    col_idx = 0
+    for idx, option in enumerate(options):
+        # Determine if this button is selected
+        is_selected = (idx == current_index)
+        button_key = f"{key}_btn_{idx}"
+        
+        # Add button-specific styling
+        if is_selected:
+            button_style = f"""
+            <style>
+            button[key="{button_key}"],
+            button[key="{button_key}"] > div,
+            button[key="{button_key}"] > div > div,
+            button[key="{button_key}"] > div > div > p,
+            button[key="{button_key}"] > p,
+            button[key="{button_key}"] > span,
+            button[key="{button_key}"] * {{
+                background-color: rgba(0, 51, 102, 0.1) !important;
+                color: #003366 !important;
+                font-weight: 700 !important;
+                border: 1px solid rgba(0, 51, 102, 0.3) !important;
+                border-radius: 4px !important;
+                white-space: nowrap !important;
+                width: auto !important;
+                max-width: fit-content !important;
+            }}
+            </style>
+            """
+        else:
+            button_style = f"""
+            <style>
+            button[key="{button_key}"],
+            button[key="{button_key}"] > div,
+            button[key="{button_key}"] > div > div,
+            button[key="{button_key}"] > div > div > p,
+            button[key="{button_key}"] > p,
+            button[key="{button_key}"] > span,
+            button[key="{button_key}"] * {{
+                background-color: #FFFFFF !important;
+                color: #000000 !important;
+                font-weight: 400 !important;
+                border: 1px solid #E0E0E0 !important;
+                border-radius: 4px !important;
+                white-space: nowrap !important;
+                width: auto !important;
+                max-width: fit-content !important;
+            }}
+            button[key="{button_key}"]:hover,
+            button[key="{button_key}"]:hover > div,
+            button[key="{button_key}"]:hover > div > div,
+            button[key="{button_key}"]:hover > div > div > p,
+            button[key="{button_key}"]:hover > p,
+            button[key="{button_key}"]:hover > span,
+            button[key="{button_key}"]:hover * {{
+                background-color: #000000 !important;
+                color: #FFFFFF !important;
+            }}
+            </style>
+            """
+        
+        # Render button in its column
+        with cols[col_idx]:
+            st.markdown(button_style, unsafe_allow_html=True)
+            if st.button(option, key=button_key, use_container_width=False):
+                st.session_state[key] = idx
+                st.rerun()
+        col_idx += 1
+        
+        # Add separator column (except after last button)
+        if idx < len(options) - 1:
+            with cols[col_idx]:
+                st.markdown(
+                    "<p style='color: #ccc; font-size: 0.9rem; margin: 0; text-align: center;'>|</p>",
+                    unsafe_allow_html=True
+                )
+            col_idx += 1
+    
+    return selected_option
+
+
+def render_dropdown_selector(options: List[str], key: str, default_index: int = 0) -> str:
+    """
+    Render a dropdown (selectbox) selector to replace button-based selectors.
+    
+    Args:
+        options: List of option strings to display
+        key: Session state key for storing selection
+        default_index: Default selected option index
+        
+    Returns:
+        Selected option string
+    """
+    # Initialize session state if not exists
+    if key not in st.session_state:
+        st.session_state[key] = default_index
+    
+    # Get current selection and handle type conversion
+    current_value = st.session_state[key]
+    
+    # Convert to index if it's a string (from old st.radio implementation)
+    if isinstance(current_value, str):
+        # Try to find the string in options
+        if current_value in options:
+            current_index = options.index(current_value)
+        else:
+            # String not found, use default
+            current_index = default_index
+    elif isinstance(current_value, int):
+        # It's already an int, validate range
+        if 0 <= current_value < len(options):
+            current_index = current_value
+        else:
+            # Out of range, use default
+            current_index = default_index
+    else:
+        # Unknown type, use default
+        current_index = default_index
+    
+    # Ensure current_index is valid and update session_state
+    if current_index < 0 or current_index >= len(options):
+        current_index = default_index
+    
+    # Add comprehensive CSS for dropdown styling - reduce spacing and size
+    st.markdown(f"""
+    <style>
+    /* FASE 1: Eliminar todos los márgenes y padding del selectbox */
+    .stSelectbox {{
+        margin-top: 0 !important;
+        margin-bottom: 0 !important;
+        padding-top: 0 !important;
+        padding-bottom: 0 !important;
+    }}
+    
+    /* Eliminar márgenes del contenedor del selectbox */
+    .element-container:has([data-baseweb="select"]) {{
+        margin-top: 0 !important;
+        margin-bottom: 0 !important;
+        padding-top: 0 !important;
+        padding-bottom: 0 !important;
+        text-align: left !important;
+        display: block !important;
+    }}
+    
+    /* Eliminar márgenes del label (aunque esté vacío) */
+    .stSelectbox > label {{
+        margin-bottom: 0 !important;
+        padding-bottom: 0 !important;
+        height: 0 !important;
+        min-height: 0 !important;
+        display: none !important; /* Ocultar label completamente ya que está vacío */
+    }}
+    
+    /* FASE 2: Ancho del selectbox - compact width */
+    .stSelectbox {{
+        width: auto !important;
+        max-width: 200px !important; /* Limit width for compact dropdowns */
+        min-width: 120px !important;
+    }}
+    
+    /* Asegurar que el contenedor también respete el ancho limitado */
+    .element-container:has([data-baseweb="select"]) {{
+        width: auto !important;
+        max-width: 200px !important;
+    }}
+    
+    /* FASE 3: Background color #FFFFFF - outer container only gets border */
+    .stSelectbox [data-baseweb="select"] {{
+        background-color: #FFFFFF !important;
+        background: #FFFFFF !important;
+        border: 1px solid #CCCCCC !important;
+        border-radius: 4px !important;
+    }}
+    
+    /* Force white background on ALL selectboxes - high specificity for all pages */
+    .main .stSelectbox [data-baseweb="select"],
+    .main [data-testid="stSelectbox"] [data-baseweb="select"],
+    div[data-testid="column"] .stSelectbox [data-baseweb="select"],
+    [data-testid="stVerticalBlock"] .stSelectbox [data-baseweb="select"],
+    .element-container .stSelectbox [data-baseweb="select"] {{
+        background-color: #FFFFFF !important;
+        background: #FFFFFF !important;
+        border: 1px solid #CCCCCC !important;
+        border-radius: 4px !important;
+    }}
+    
+    /* Inner elements - transparent, no extra borders */
+    .stSelectbox [data-baseweb="select"] > div,
+    .stSelectbox [data-baseweb="select"] > div > div {{
+        background-color: transparent !important;
+        background: transparent !important;
+        border: none !important;
+    }}
+    
+    /* Ensure dropdown value text is visible and black */
+    .stSelectbox [data-baseweb="select"] *,
+    .stSelectbox [data-baseweb="select"] span,
+    .stSelectbox [data-baseweb="select"] input,
+    .stSelectbox [data-baseweb="select"] div {{
+        color: #000000 !important;
+        -webkit-text-fill-color: #000000 !important;
+    }}
+    
+    /* Dropdown arrow icon styling */
+    .stSelectbox [data-baseweb="select"] svg {{
+        fill: #000000 !important;
+        color: #000000 !important;
+    }}
+    
+    /* Dropdown menu options background when opened */
+    div[role="listbox"],
+    ul[role="listbox"],
+    div[data-baseweb="popover"],
+    div[data-baseweb="menu"],
+    ul[data-baseweb="menu"],
+    [data-baseweb="popover"] > div,
+    [data-baseweb="popover"] ul,
+    [data-baseweb="menu"] li,
+    [data-baseweb="menu"] ul {{
+        background-color: #FFFFFF !important;
+        background: #FFFFFF !important;
+    }}
+    
+    div[role="listbox"] *,
+    ul[role="listbox"] *,
+    div[data-baseweb="popover"] *,
+    div[data-baseweb="menu"] *,
+    ul[data-baseweb="menu"] *,
+    [data-baseweb="menu"] li,
+    [data-baseweb="menu"] li * {{
+        color: #000000 !important;
+        background-color: #FFFFFF !important;
+        background: #FFFFFF !important;
+    }}
+    
+    /* Menu item hover state */
+    [data-baseweb="menu"] li:hover,
+    [role="option"]:hover {{
+        background-color: #E0E0E0 !important;
+        background: #E0E0E0 !important;
+    }}
+    
+    /* Reducir padding interno del selectbox - más compacto */
+    .stSelectbox [data-baseweb="select"],
+    .stSelectbox [data-baseweb="select"] > div {{
+        padding-top: 0.1rem !important; /* Reducido de 0.15rem */
+        padding-bottom: 0.1rem !important; /* Reducido de 0.15rem */
+        padding-left: 0.3rem !important; /* Reducido de ~0.75rem */
+        padding-right: 0.3rem !important; /* Reducido de ~0.75rem */
+    }}
+    
+    /* Reducir tamaño de fuente y asegurar texto negro - más compacto */
+    .stSelectbox,
+    .stSelectbox [data-baseweb="select"],
+    .stSelectbox [data-baseweb="select"] * {{
+        font-size: 0.7rem !important; /* Reducido de 0.75rem */
+        line-height: 1.1 !important; /* Reducido de 1.2 */
+        color: #000000 !important; /* Texto negro explícito */
+    }}
+    
+    /* Reducir altura del selectbox - más compacto */
+    .stSelectbox [data-baseweb="select"],
+    .stSelectbox [data-baseweb="select"] > div {{
+        height: auto !important;
+        min-height: 1.3rem !important; /* Reducido de 1.5rem */
+        max-height: 1.8rem !important; /* Reducido de 2rem */
+    }}
+    
+    /* Reducir tamaño del ícono del dropdown */
+    .stSelectbox [data-baseweb="select"] svg {{
+        width: 0.75rem !important;
+        height: 0.75rem !important;
+    }}
+    
+    /* DATE INPUT - Match selectbox aesthetic */
+    .stDateInput > div > div {{
+        background-color: #FFFFFF !important;
+        background: #FFFFFF !important;
+        border: 1px solid #CCCCCC !important;
+        border-radius: 4px !important;
+        padding: 0.1rem 0.3rem !important;
+        height: auto !important;
+        min-height: 2rem !important;
+        max-height: 2.5rem !important;
+    }}
+    
+    .stDateInput input {{
+        background-color: #FFFFFF !important;
+        background: #FFFFFF !important;
+        color: #000000 !important;
+        -webkit-text-fill-color: #000000 !important;
+        border: none !important;
+        font-size: 0.7rem !important;
+        line-height: 1.1 !important;
+        padding: 0.1rem !important;
+    }}
+    
+    .stDateInput svg {{
+        fill: #000000 !important;
+        color: #000000 !important;
+        width: 0.75rem !important;
+        height: 0.75rem !important;
+    }}
+    
+    /* Date input container - compact sizing and alignment */
+    .stDateInput {{
+        width: auto !important;
+        max-width: 200px !important;
+        margin-top: 0 !important;
+        margin-bottom: 0 !important;
+        padding-top: 0 !important;
+        padding-bottom: 0 !important;
+    }}
+    
+    /* Hide date input label to match selectbox */
+    .stDateInput > label {{
+        display: none !important;
+        height: 0 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+    }}
+    
+    /* Align date input container with selectbox */
+    .element-container:has(.stDateInput) {{
+        margin-top: 0 !important;
+        margin-bottom: 0 !important;
+        padding-top: 0 !important;
+        padding-bottom: 0 !important;
+    }}
+    
+    /* ========== DATAFRAME STYLING - Light Theme ========== */
+    /* Dataframe container */
+    .stDataFrame,
+    [data-testid="stDataFrame"],
+    .stDataFrame [data-testid="stDataFrameResizable"] {{
+        background-color: #FFFFFF !important;
+    }}
+    
+    /* Dataframe header row */
+    .stDataFrame thead th,
+    [data-testid="stDataFrame"] thead th,
+    .stDataFrame [data-testid="glideDataEditor"] [class*="header"],
+    [data-testid="stDataFrameResizable"] th {{
+        background-color: #F0F4F8 !important;
+        color: #003366 !important;
+        font-weight: 600 !important;
+        border-bottom: 2px solid #003366 !important;
+    }}
+    
+    /* Dataframe data cells */
+    .stDataFrame tbody td,
+    [data-testid="stDataFrame"] tbody td,
+    .stDataFrame [data-testid="glideDataEditor"] [class*="cell"],
+    [data-testid="stDataFrameResizable"] td {{
+        background-color: #FFFFFF !important;
+        color: #333333 !important;
+    }}
+    
+    /* Alternating row colors */
+    .stDataFrame tbody tr:nth-child(even) td,
+    [data-testid="stDataFrame"] tbody tr:nth-child(even) td {{
+        background-color: #F8F9FA !important;
+    }}
+    
+    /* Row hover effect */
+    .stDataFrame tbody tr:hover td,
+    [data-testid="stDataFrame"] tbody tr:hover td {{
+        background-color: #E8F4FD !important;
+    }}
+    
+    /* Dataframe border */
+    .stDataFrame,
+    [data-testid="stDataFrame"] {{
+        border: 1px solid #E0E0E0 !important;
+        border-radius: 8px !important;
+        overflow: hidden !important;
+    }}
+    </style>
+    """, unsafe_allow_html=True)
+    
+    # Render dropdown with empty label for compact design
+    # Use a unique key for Streamlit's internal state management
+    selectbox_key = f"{key}_selectbox"
+    selected_option = st.selectbox(
+        "",
+        options=options,
+        index=current_index,
+        key=selectbox_key
+    )
+    
+    # Store the index in session state for consistency with button selector
+    # Streamlit stores the string value in selectbox_key, but we store index in the original key
+    if selected_option in options:
+        st.session_state[key] = options.index(selected_option)
+    
+    return selected_option
+
+
 def render_overview_filters(df: pd.DataFrame, transaction_df: Optional[pd.DataFrame] = None) -> Tuple[List[str], Optional[Tuple]]:
     """
     Render filter UI for Overview page (State and Time filters).
@@ -1779,8 +3195,11 @@ def render_overview_filters(df: pd.DataFrame, transaction_df: Optional[pd.DataFr
     if 'overview_time_filter' not in st.session_state:
         st.session_state.overview_time_filter = None
     
-    # Create two columns for filters
-    col_state, col_time = st.columns(2)
+    # Create container for filters - single row, compact alignment
+    # CSS is handled globally in layout.py and in render_page_overview
+    
+    # Single row: state dropdown, start date, end date, spacer - equal sizing
+    col_state, col_start, col_end, col_spacer = st.columns([1.2, 1.2, 1.2, 4], vertical_alignment="center")
     
     selected_states = []
     date_range = None
@@ -1788,153 +3207,53 @@ def render_overview_filters(df: pd.DataFrame, transaction_df: Optional[pd.DataFr
     # STATE FILTER
     with col_state:
         if 'state' in df.columns and df['state'].notna().any():
-            # Get unique states, sorted
             available_states = sorted(df['state'].dropna().unique().tolist())
-            
             if len(available_states) > 0:
-                st.markdown("**Filter by State**")
-                # Add "All States" option
                 state_options = ["All States"] + available_states
-                # Get current selection from session state or default to "All States"
                 current_index = 0
                 if st.session_state.overview_state_filter and len(st.session_state.overview_state_filter) > 0:
-                    # Find index of currently selected state
                     selected_state_name = st.session_state.overview_state_filter[0]
                     if selected_state_name in state_options:
                         current_index = state_options.index(selected_state_name)
                 
                 selected_state = st.selectbox(
-                    "Select state:",
-                    options=state_options,
-                    index=current_index,
-                    key="overview_state_selectbox",
-                    help="Select a state to filter the data. Choose 'All States' to show all data."
+                    "", options=state_options, index=current_index,
+                    key="overview_state_selectbox", label_visibility="hidden"
                 )
-                # Apply filter only if not "All States"
                 selected_states = [] if selected_state == "All States" else [selected_state]
                 st.session_state.overview_state_filter = selected_states
-            else:
-                st.markdown("**Filter by State**")
-                st.caption("No state data available")
-        else:
-            st.markdown("**Filter by State**")
-            st.caption("State column not available")
     
-    # TIME FILTER
-    with col_time:
-        st.markdown("**Filter by Date Range**")
+    # DATE RANGE FILTER - Two date pickers
+    min_date, max_date, has_transaction_data = get_date_range_for_filter(df, transaction_df)
+    if min_date and max_date:
+        # Get saved range or use defaults
+        saved_range = st.session_state.overview_time_filter
+        if saved_range and len(saved_range) == 2:
+            default_start = saved_range[0] if isinstance(saved_range[0], date) else min_date
+            default_end = saved_range[1] if isinstance(saved_range[1], date) else max_date
+        else:
+            default_start, default_end = min_date, max_date
         
-        # Get date range from available data sources
-        min_date, max_date, has_transaction_data = get_date_range_for_filter(df, transaction_df)
-        
-        if min_date and max_date:
-            # Calculate months range for slider
-            # Get the number of months between min_date and max_date
-            min_date_ts = pd.Timestamp(min_date)
-            max_date_ts = pd.Timestamp(max_date)
-            months_range = (max_date_ts.year - min_date_ts.year) * 12 + (max_date_ts.month - min_date_ts.month)
-            
-            # Ensure months_range is positive
-            if months_range <= 0:
-                months_range = 1  # Minimum 1 month range
-            
-            # Get saved range or use defaults
-            saved_range = st.session_state.overview_time_filter
-            if saved_range and len(saved_range) == 2:
-                # Try to convert saved range to month indices
-                try:
-                    if hasattr(saved_range[0], '__sub__'):
-                        saved_start = pd.Timestamp(saved_range[0])
-                    elif isinstance(saved_range[0], str):
-                        saved_start = pd.to_datetime(saved_range[0])
-                    else:
-                        saved_start = min_date_ts
-                    
-                    if hasattr(saved_range[1], '__sub__'):
-                        saved_end = pd.Timestamp(saved_range[1])
-                    elif isinstance(saved_range[1], str):
-                        saved_end = pd.to_datetime(saved_range[1])
-                    else:
-                        saved_end = max_date_ts
-                    
-                    # Calculate month indices
-                    default_start_months = (saved_start.year - min_date_ts.year) * 12 + (saved_start.month - min_date_ts.month)
-                    default_end_months = (saved_end.year - min_date_ts.year) * 12 + (saved_end.month - min_date_ts.month)
-                    
-                    # Clamp values to valid range
-                    default_start_months = max(0, min(default_start_months, months_range))
-                    default_end_months = max(default_start_months, min(default_end_months, months_range))
-                except Exception:
-                    default_start_months = 0
-                    default_end_months = months_range
-            else:
-                default_start_months = 0
-                default_end_months = months_range
-            
-            # Create month-based slider
-            months_range_slider = st.slider(
-                "Select date range:",
-                min_value=0,
-                max_value=months_range,
-                value=(default_start_months, default_end_months),
-                key="overview_date_slider",
-                help="Select start and end months to filter transaction data.",
-                disabled=False  # Date filter can work with pre-processed data or user data date columns
+        with col_start:
+            start_date = st.date_input(
+                "", value=default_start, min_value=min_date, max_value=max_date,
+                key="overview_start_date", label_visibility="hidden"
             )
-            
-            # Convert month indices back to dates
-            # Use pandas date offset for accurate month arithmetic
-            # Start: first day of the selected start month
-            start_timestamp = min_date_ts + pd.DateOffset(months=months_range_slider[0])
-            start_date = date(start_timestamp.year, start_timestamp.month, 1)
-            
-            # End: last day of the selected end month
-            end_timestamp = min_date_ts + pd.DateOffset(months=months_range_slider[1])
-            # Get last day of the month
-            if end_timestamp.month == 12:
-                last_day = 31
-            else:
-                # Get first day of next month, subtract 1 day
-                next_month = date(end_timestamp.year, end_timestamp.month + 1, 1)
-                last_day = (next_month - timedelta(days=1)).day
-            end_date = date(end_timestamp.year, end_timestamp.month, last_day)
-            
-            # Ensure dates don't exceed min_date/max_date bounds
-            if start_date < min_date:
-                start_date = min_date
-            if end_date > max_date:
-                end_date = max_date
-            
-            date_range = (start_date, end_date)
-            st.session_state.overview_time_filter = date_range
-            
-            # Display selected date range with month info
-            start_month_name = start_date.strftime('%Y-%m')
-            end_month_name = end_date.strftime('%Y-%m')
-            num_months = months_range_slider[1] - months_range_slider[0] + 1
-            st.caption(f"Selected: {start_month_name} to {end_month_name} ({num_months} month{'s' if num_months != 1 else ''})")
-            
-            # Note: Warning messages for missing transaction data are handled in the centralized
-            # verification section (after filters are applied) to avoid duplicate messages and
-            # provide more specific information about what's missing
-        else:
-            st.caption("Date range could not be determined")
-            date_range = None
+        
+        with col_end:
+            end_date = st.date_input(
+                "", value=default_end, min_value=min_date, max_value=max_date,
+                key="overview_end_date", label_visibility="hidden"
+            )
+        
+        # Ensure start <= end
+        if start_date > end_date:
+            start_date, end_date = end_date, start_date
+        
+        date_range = (start_date, end_date)
+        st.session_state.overview_time_filter = date_range
     
-    # Clear filters button (show if any filters are active)
-    # Check if state filter is active (a specific state is selected, not "All States")
-    has_state_filter = len(selected_states) > 0
-    
-    # Date filter is active if date_range is set
-    # Note: We consider it active if it's different from the full range (but for simplicity, we'll show button if date_range exists)
-    has_date_filter = date_range is not None
-    
-    if has_state_filter or has_date_filter:
-        if st.button("Clear Filters", key="clear_overview_filters"):
-            st.session_state.overview_state_filter = []
-            st.session_state.overview_time_filter = None
-            st.rerun()
-    
+    # Return filter values
     return selected_states, date_range
 
 
@@ -2155,10 +3474,11 @@ def render_page_overview(df: pd.DataFrame, transaction_df: Optional[pd.DataFrame
     - 4 KPI summary cards (Total Users, Safe, At-Risk, At-Risk %)
     - Churn monthly average increase (from pre-processed data OR calculated)
     - Monthly transactions increase (from pre-processed data OR calculated)
-    - Monthly avg amount per user (from pre-processed data OR calculated)
+    - Monthly average amount (from pre-processed data OR calculated)
     - Current churn status pie chart (from pre-processed data OR calculated)
     """
-    page_header("Overview & KPIs", "Dashboard Summary and Key Metrics")
+    # Page header with title only (no subtitle)
+    page_header("Overview & KPIs")
     
     # Check if pre-processed data exists
     all_exist, missing_files = check_preprocessed_data_exists()
@@ -2190,7 +3510,7 @@ def render_page_overview(df: pd.DataFrame, transaction_df: Optional[pd.DataFrame
             return  # Don't continue rendering if preprocessing failed
     
     # ========== FILTERS ==========
-    vertical_space(1)
+    # CSS is handled globally in layout.py - no additional spacing needed
     selected_states, date_range = render_overview_filters(df, transaction_df)
     
     # Check if filters are actually active
@@ -2214,7 +3534,6 @@ def render_page_overview(df: pd.DataFrame, transaction_df: Optional[pd.DataFrame
             )
             if transaction_df_full is not None:
                 transaction_df = transaction_df_full
-                st.success(f"✓ Loaded {len(transaction_df):,} transactions for filtering")
             elif trans_error:
                 st.warning(f"⚠️ {trans_error}. Filters may not work correctly with available data.")
     
@@ -2327,21 +3646,6 @@ def render_page_overview(df: pd.DataFrame, transaction_df: Optional[pd.DataFrame
     st.session_state.filter_warning_shown = filter_warning_shown
     st.session_state.can_apply_filters_to_charts = can_apply_filters_to_charts
     
-    # Show active filters indicator
-    filter_info_parts = []
-    if selected_states and len(selected_states) > 0:
-        if len(selected_states) <= 3:
-            filter_info_parts.append(f"States: {', '.join(selected_states)}")
-        else:
-            filter_info_parts.append(f"States: {len(selected_states)} selected")
-    if date_range:
-        start_str = date_range[0].strftime('%Y-%m-%d') if hasattr(date_range[0], 'strftime') else str(date_range[0])
-        end_str = date_range[1].strftime('%Y-%m-%d') if hasattr(date_range[1], 'strftime') else str(date_range[1])
-        filter_info_parts.append(f"Date: {start_str} to {end_str}")
-    
-    if filter_info_parts:
-        st.caption(f"📊 Active filters: {' | '.join(filter_info_parts)}")
-    
     # Validate filtered data
     if len(df_filtered) == 0:
         st.warning("⚠️ No users match the selected filters. Please adjust your filter selections.")
@@ -2349,8 +3653,6 @@ def render_page_overview(df: pd.DataFrame, transaction_df: Optional[pd.DataFrame
     
     if transaction_df_filtered is not None and len(transaction_df_filtered) == 0:
         st.warning("⚠️ No transactions found in the selected date range. Charts may not display correctly.")
-    
-    vertical_space(1)
     
     # Determine if we have filtered transaction data available (for KPI calculation)
     has_filtered_transactions = (transaction_df_filtered is not None and 
@@ -2414,25 +3716,19 @@ def render_page_overview(df: pd.DataFrame, transaction_df: Optional[pd.DataFrame
     except Exception as e:
         error_message(f"Could not generate KPI cards: {str(e)}")
     
-    vertical_space(1)
-    
     # ========== SIDE-BY-SIDE LAYOUT: MONTHLY TRENDS & GEOGRAPHIC DISTRIBUTION ==========
     col_trends, col_risk = st.columns(2)  # Equal 50/50 split
     
     # LEFT COLUMN: Monthly Trends
     with col_trends:
-            section_header("Monthly Trends", "Historical performance metrics")
+            section_header("Monthly Trends")
             
-            # Chart selector
-            chart_selection = st.radio(
-            "Select Trend Chart:",
-            options=["Churn Rate", "Transactions", "Avg Amount per User"],
-            horizontal=True,
-            key="trend_chart_selection",
-            help="Choose which monthly trend to display"
+            # Chart selector using dropdown selector
+            chart_selection = render_dropdown_selector(
+                options=["Churn Rate", "Transactions", "Average Amount"],
+                key="trend_chart_selection",
+                default_index=0
             )
-            
-            vertical_space(1)
             
             # Load all data (for fast switching between charts)
             # IMPROVED LOGIC: Always use filtered data when filters are active
@@ -2447,8 +3743,6 @@ def render_page_overview(df: pd.DataFrame, transaction_df: Optional[pd.DataFrame
                     with st.spinner("🔄 Calculating monthly churn from filtered transaction data (this may take a moment)..."):
                         try:
                             monthly_churn = calculate_monthly_churn_from_transactions(transaction_df_filtered)
-                            if monthly_churn is not None and len(monthly_churn) > 0:
-                                st.success("✓ Monthly churn calculated from filtered data")
                         except Exception as e:
                             monthly_churn = None
                             st.error(f"❌ Could not calculate monthly churn: {str(e)}")
@@ -2466,8 +3760,6 @@ def render_page_overview(df: pd.DataFrame, transaction_df: Optional[pd.DataFrame
                     with st.spinner("🔄 Calculating monthly churn from filtered transaction data..."):
                         try:
                             monthly_churn = calculate_monthly_churn_from_transactions(transaction_df_filtered)
-                            if monthly_churn is not None and len(monthly_churn) > 0:
-                                st.success("✓ Monthly churn calculated from filtered data")
                         except Exception as e:
                             monthly_churn = None
                             st.error(f"❌ Could not calculate monthly churn: {str(e)}")
@@ -2493,13 +3785,11 @@ def render_page_overview(df: pd.DataFrame, transaction_df: Optional[pd.DataFrame
                         with st.spinner("🔄 Calculating monthly churn from transaction data..."):
                             try:
                                 monthly_churn = calculate_monthly_churn_from_transactions(transaction_df_filtered)
-                                if monthly_churn is not None and len(monthly_churn) > 0:
-                                    st.success("✓ Monthly churn calculated")
                             except Exception as e:
                                 monthly_churn = None
                                 st.error(f"❌ Could not calculate monthly churn: {str(e)}")
             
-            # ========== LOAD MONTHLY METRICS (for Transactions and Avg Amount charts) ==========
+            # ========== LOAD MONTHLY METRICS (for Transactions and Average Amount charts) ==========
             if filter_type == "state":
                 # State filter ALWAYS requires recalculation from filtered transaction data
                 if has_filtered_transactions:
@@ -2511,7 +3801,6 @@ def render_page_overview(df: pd.DataFrame, transaction_df: Optional[pd.DataFrame
                                 if 'avg_amount_per_user' not in monthly_metrics.columns:
                                     if 'total_amount' in monthly_metrics.columns and 'unique_users' in monthly_metrics.columns:
                                         monthly_metrics['avg_amount_per_user'] = monthly_metrics['total_amount'] / monthly_metrics['unique_users']
-                            st.success("✓ Monthly metrics calculated from filtered data")
                         except Exception as e:
                             monthly_metrics = None
                             st.error(f"❌ Could not calculate monthly metrics: {str(e)}")
@@ -2534,7 +3823,6 @@ def render_page_overview(df: pd.DataFrame, transaction_df: Optional[pd.DataFrame
                                 if 'avg_amount_per_user' not in monthly_metrics.columns:
                                     if 'total_amount' in monthly_metrics.columns and 'unique_users' in monthly_metrics.columns:
                                         monthly_metrics['avg_amount_per_user'] = monthly_metrics['total_amount'] / monthly_metrics['unique_users']
-                            st.success("✓ Monthly metrics calculated from filtered data")
                         except Exception as e:
                             monthly_metrics = None
                             st.error(f"❌ Could not calculate monthly metrics: {str(e)}")
@@ -2563,9 +3851,8 @@ def render_page_overview(df: pd.DataFrame, transaction_df: Optional[pd.DataFrame
                                 # Add avg_amount_per_user if not present
                                 if monthly_metrics is not None and len(monthly_metrics) > 0:
                                     if 'avg_amount_per_user' not in monthly_metrics.columns:
-                                        if 'total_amount' in monthly_metrics.columns and 'unique_users' in monthly_metrics.columns:
-                                            monthly_metrics['avg_amount_per_user'] = monthly_metrics['total_amount'] / monthly_metrics['unique_users']
-                                st.success("✓ Monthly metrics calculated")
+                                            if 'total_amount' in monthly_metrics.columns and 'unique_users' in monthly_metrics.columns:
+                                                monthly_metrics['avg_amount_per_user'] = monthly_metrics['total_amount'] / monthly_metrics['unique_users']
                             except Exception as e:
                                 monthly_metrics = None
                                 st.error(f"❌ Could not calculate monthly metrics: {str(e)}")
@@ -2594,7 +3881,7 @@ def render_page_overview(df: pd.DataFrame, transaction_df: Optional[pd.DataFrame
                                 warning_message("No transaction data available for churn chart")
                         
                         if chart_opts is not None:
-                            chart_container("Churn Monthly Average Increase", chart_opts, height=400)
+                            chart_container("", chart_opts, height=400)
                     except Exception as e:
                         warning_message(f"Could not generate churn trend: {str(e)}")
                 else:
@@ -2629,8 +3916,8 @@ def render_page_overview(df: pd.DataFrame, transaction_df: Optional[pd.DataFrame
                         "Please adjust filters or ensure transaction data is loaded."
                     )
             
-            elif chart_selection == "Avg Amount per User":
-                # Render Avg Amount per User chart
+            elif chart_selection == "Average Amount":
+                # Render Average Amount chart
                 if monthly_metrics is not None and len(monthly_metrics) > 0:
                     try:
                         # Use pre-processed plotting functions if data is pre-processed format
@@ -2639,38 +3926,34 @@ def render_page_overview(df: pd.DataFrame, transaction_df: Optional[pd.DataFrame
                         else:
                             # Use real-time plotting functions
                             amount_chart = plot_monthly_avg_amount_per_user_from_preprocessed(monthly_metrics)
-                        chart_container("Monthly Avg Amount Per User", amount_chart, height=400)
+                        chart_container("Monthly Average Amount", amount_chart, height=400)
                     except Exception as e:
-                        warning_message(f"Could not generate avg amount trend: {str(e)}")
+                        warning_message(f"Could not generate average amount trend: {str(e)}")
                 elif transaction_df_filtered is not None and len(transaction_df_filtered) > 0:
                     # If no pre-processed data, try direct plotting from filtered transaction_df
                     try:
                         amount_chart = plot_monthly_avg_amount_per_user(transaction_df_filtered, df_filtered)
-                        chart_container("Monthly Avg Amount Per User", amount_chart, height=400)
+                        chart_container("Monthly Average Amount", amount_chart, height=400)
                     except Exception as e:
-                        warning_message(f"Could not generate avg amount trend: {str(e)}")
+                        warning_message(f"Could not generate average amount trend: {str(e)}")
                 else:
                     info_message(
-                        "Avg amount per user trends not available. "
+                        "Average amount trends not available. "
                         "Please adjust filters or ensure transaction data is loaded."
                     )
     
     # RIGHT COLUMN: Geographic Distribution
     with col_risk:
-            section_header("Geographic Distribution", "User concentration by Mexican state")
+            section_header("Geographic Distribution")
             
-            # Metric selector for map
-            map_metric = st.radio(
-                "Map Metric:",
+            # Metric selector for map using dropdown selector
+            map_metric = render_dropdown_selector(
                 options=["User Count", "Churn Rate", "Risk Percentage"],
-                horizontal=True,
                 key="map_metric_selector",
-                help="Select which metric to display on the map"
+                default_index=0
             )
             
-            vertical_space(1)
-            
-            # Generate and display map
+            # Generate and display map (Choropleth)
             try:
                 mexican_map = plot_mexican_state_map(
                     df_filtered,
@@ -2680,6 +3963,15 @@ def render_page_overview(df: pd.DataFrame, transaction_df: Optional[pd.DataFrame
                 st.plotly_chart(mexican_map, use_container_width=True)
             except Exception as e:
                 error_message(f"Could not generate map: {str(e)}")
+    
+    # ========== DATA SOURCE SECTION AT BOTTOM ==========
+    # Get current data path from session state or use default
+    current_data_path = st.session_state.get('current_data_path', "ReferenceFiles/pase_integrada (3).csv")
+    render_page_footer_data_source(
+        current_data_path,
+        "ReferenceFiles/combined_transactions (1).csv",
+        df
+    )
 
 
 # ============================================================================
@@ -2697,282 +3989,175 @@ def render_page_risk_analysis(df: pd.DataFrame):
     - Geographic map by state
     - Top at-risk users table
     """
-    page_header("Risk Analysis", "Detailed Segmentation and Geographic Insights")
+    page_header("Risk Analysis")
+    
+    # Apply global selectbox styling for this page - white background, black text, smaller size
+    st.markdown("""
+    <style>
+    .stSelectbox {
+        max-width: 180px !important;
+    }
+    .stSelectbox [data-baseweb="select"] {
+        background-color: #FFFFFF !important;
+        border: 1px solid #CCCCCC !important;
+        border-radius: 4px !important;
+        min-height: 36px !important;
+        max-height: 40px !important;
+    }
+    .stSelectbox [data-baseweb="select"] > div,
+    .stSelectbox [data-baseweb="select"] > div > div {
+        background-color: transparent !important;
+        background: transparent !important;
+    }
+    .stSelectbox [data-baseweb="select"] * {
+        color: #000000 !important;
+        -webkit-text-fill-color: #000000 !important;
+        font-size: 0.85rem !important;
+    }
+    .stSelectbox [data-baseweb="select"] svg {
+        fill: #000000 !important;
+    }
+    /* Dropdown menu styling */
+    div[role="listbox"], ul[role="listbox"], 
+    div[data-baseweb="popover"], div[data-baseweb="menu"] {
+        background-color: #FFFFFF !important;
+    }
+    div[role="listbox"] *, ul[role="listbox"] *,
+    div[data-baseweb="popover"] *, div[data-baseweb="menu"] * {
+        color: #000000 !important;
+        background-color: #FFFFFF !important;
+    }
+    [role="option"]:hover {
+        background-color: #E0E0E0 !important;
+    }
+    </style>
+    """, unsafe_allow_html=True)
     
     # Determine which columns to use (flexible detection)
     pred_col = 'xgb_prediction' if 'xgb_prediction' in df.columns else 'churn_prediction'
     prob_col = 'xgb_probability' if 'xgb_probability' in df.columns else 'churn_probability'
     
-    # ========== CHURN TREND WITH ML PREDICTION ==========
-    section_header("Churn Trend with ML Prediction", "Historical churn rates with predicted next month")
+    # ========== SIDE BY SIDE LAYOUT ==========
+    col_ml, col_user = st.columns(2)
     
-    # Load pre-processed monthly churn
-    monthly_churn = load_preprocessed_monthly_churn()
-    if monthly_churn is not None and len(monthly_churn) > 0:
-        try:
-            churn_trend_chart = plot_monthly_churn_with_ml_prediction(monthly_churn, df)
-            chart_container(
-                "Monthly Churn Rate with ML Prediction",
-                churn_trend_chart,
-                height=400,
-                subtitle="Historical monthly churn rates with one predicted month from ML model"
+    # LEFT COLUMN: CHURN TREND WITH ML PREDICTION
+    with col_ml:
+        section_header("Churn Trend with ML Prediction")
+        
+        # Add spacer to align with right column's filter section
+        st.markdown("<div style='height: 76px;'></div>", unsafe_allow_html=True)
+        
+        # Load pre-processed monthly churn
+        monthly_churn = load_preprocessed_monthly_churn()
+        if monthly_churn is not None and len(monthly_churn) > 0:
+            try:
+                churn_trend_chart = plot_monthly_churn_with_ml_prediction(monthly_churn, df)
+                chart_container("", churn_trend_chart, height=500)
+            except Exception as e:
+                error_message(f"Could not generate churn trend chart: {str(e)}")
+        else:
+            info_message(
+                "Churn trend data not available. "
+                "Please run 'python dashboard6.py --preprocess' to generate pre-processed data."
             )
-        except Exception as e:
-            error_message(f"Could not generate churn trend chart: {str(e)}")
-    else:
-        info_message(
-            "Churn trend data not available. "
-            "Please run 'python dashboard6.py --preprocess' to generate pre-processed data."
-        )
     
-    vertical_space()
-    divider()
-    
-    # ========== USER ANALYSIS - CHURN CAUSE ANALYSIS ==========
-    section_header("User Analysis", "Primary churn drivers for at-risk users")
-    
-    # Diagnostic information display
-    with st.expander("Diagnostic Information", expanded=False):
-        st.markdown(f"<p style='color: {COLORS['secondary']};'><strong>Total Users:</strong> {len(df):,}</p>", unsafe_allow_html=True)
-        st.markdown(f"<p style='color: {COLORS['secondary']};'><strong>Prediction Column:</strong> <code>{pred_col}</code></p>", unsafe_allow_html=True)
-        st.markdown(f"<p style='color: {COLORS['secondary']};'><strong>Probability Column:</strong> <code>{prob_col}</code></p>", unsafe_allow_html=True)
+    # RIGHT COLUMN: USER ANALYSIS - CHURNED USERS ONLY
+    with col_user:
+        section_header("User Analysis (Predicted Churned)")
         
+        # Filter to only predicted churned users
         if pred_col in df.columns:
-            pred_dtype = df[pred_col].dtype
-            st.markdown(f"<p style='color: {COLORS['secondary']};'><strong>Prediction Column Type:</strong> {pred_dtype}</p>", unsafe_allow_html=True)
-            
-            # Show value counts
-            if df[pred_col].dtype == bool:
-                true_count = (df[pred_col] == True).sum()
-                false_count = (df[pred_col] == False).sum()
-                st.markdown(f"<p style='color: {COLORS['secondary']};'><strong>True (Churned):</strong> {true_count:,}</p>", unsafe_allow_html=True)
-                st.markdown(f"<p style='color: {COLORS['secondary']};'><strong>False (Not Churned):</strong> {false_count:,}</p>", unsafe_allow_html=True)
-            else:
-                value_counts = df[pred_col].value_counts().head(10)
-                st.markdown(f"<p style='color: {COLORS['secondary']};'><strong>Value Counts:</strong></p>", unsafe_allow_html=True)
-                st.dataframe(value_counts, use_container_width=True)
-            
-            # Show unique values
-            unique_vals = df[pred_col].unique()[:10]
-            st.markdown(f"<p style='color: {COLORS['secondary']};'><strong>Unique Values (first 10):</strong> {list(unique_vals)}</p>", unsafe_allow_html=True)
-        else:
-            st.markdown(f"<p style='color: {COLORS['secondary']};'><strong>ERROR:</strong> Prediction column not found in dataframe</p>", unsafe_allow_html=True)
-        
-        # Check feature availability
-        required_features = ['share_tier', 'usertype', 'state', 'total_amount', 'total_trx']
-        available_features = [f for f in required_features if f in df.columns]
-        missing_features = [f for f in required_features if f not in df.columns]
-        st.markdown(f"<p style='color: {COLORS['secondary']};'><strong>Available Features:</strong> {', '.join(available_features) if available_features else 'None'}</p>", unsafe_allow_html=True)
-        if missing_features:
-            st.markdown(f"<p style='color: {COLORS['secondary']};'><strong>Missing Features:</strong> {', '.join(missing_features)}</p>", unsafe_allow_html=True)
-    
-    # Filter churned users (predicted to churn) - handle multiple formats
-    try:
-        if pred_col not in df.columns:
-            error_message(f"Prediction column '{pred_col}' not found in dataframe.")
-            churned_df = pd.DataFrame()
-        else:
-            # Handle multiple prediction formats: bool, int (0/1), float (0.0/1.0)
+            # Handle multiple prediction formats
             if df[pred_col].dtype == bool:
                 churned_mask = df[pred_col] == True
-            elif df[pred_col].dtype in [int, 'int64', 'int32', 'int16', 'int8']:
-                churned_mask = (df[pred_col] == 1) | (df[pred_col] == True)
-            elif df[pred_col].dtype in [float, 'float64', 'float32']:
-                # Handle float: consider 1.0 as churned, 0.0 as not churned
-                churned_mask = (df[pred_col] == 1.0) | (df[pred_col] == 1) | (df[pred_col] == True)
+            elif df[pred_col].dtype in ['int64', 'int32', 'int16', 'int8', int]:
+                churned_mask = df[pred_col] == 1
             else:
-                # Try all possibilities for unknown types
-                churned_mask = (df[pred_col] == 1) | (df[pred_col] == True) | (df[pred_col] == 1.0)
+                churned_mask = (df[pred_col] == 1) | (df[pred_col] == 1.0) | (df[pred_col] == True)
             
             churned_df = df[churned_mask].copy()
-            
-            # Debug output
-            if len(churned_df) == 0:
-                st.warning(f"⚠️ No churned users found using prediction column '{pred_col}'. Please check prediction values.")
+            churned_count = len(churned_df)
+        else:
+            churned_df = df.copy()
+            churned_count = len(df)
         
-    except Exception as e:
-        error_message(f"Error filtering churned users: {str(e)}")
-        import traceback
-        st.code(traceback.format_exc())
-        churned_df = pd.DataFrame()
-    
-    if len(churned_df) > 0:
-        # Add risk category column based on probability - handle edge cases
-        try:
-            # Ensure probabilities are in valid range [0, 1]
-            prob_values = churned_df[prob_col].clip(lower=0, upper=1)
-            
-            # Use include_lowest=True to handle exactly 0 values
-            churned_df['risk_category'] = pd.cut(
-                prob_values,
-                bins=[0, 0.3, 0.6, 1.0],
-                labels=['Low Risk', 'Medium Risk', 'High Risk'],
-                include_lowest=True,
-                duplicates='drop'
+        # Two dropdowns side by side - closer together
+        col_dd1, col_dd2, _ = st.columns([1, 1, 4])
+        
+        with col_dd1:
+            distribution_view = st.selectbox(
+                "Distribution",
+                ["Risk Level", "Tier"],
+                key="user_analysis_distribution",
+                label_visibility="collapsed"
             )
-            
-            # Validate risk categories were created
-            if churned_df['risk_category'].isna().all():
-                error_message("Could not create risk categories. Probability values may be invalid.")
-                churned_df['risk_category'] = 'Unknown'
-        except Exception as e:
-            error_message(f"Error creating risk categories: {str(e)}")
-            churned_df['risk_category'] = 'Unknown'
         
-        # Attribute each churned user to a primary feature
+        with col_dd2:
+            analyze_by = st.selectbox(
+                "Analyze By",
+                ["None", "Age", "Gender", "Transaction Amount", "Top 5 Occupations"],
+                key="user_analysis_analyze_by",
+                label_visibility="collapsed"
+            )
+        
+        # Show churned user count
+        st.caption(f"Analyzing {churned_count:,} predicted churned users")
+        
+        # Determine group_by based on distribution_view dropdown
+        group_by = "tier" if distribution_view == "Tier" else "risk"
+        
+        # Generate chart based on dropdown selections
         try:
-            with st.spinner("Analyzing churn causes..."):
-                churned_df['primary_feature'] = attribute_churn_to_feature(churned_df, df, pred_col)
-            
-            # Validate attributions were created
-            if churned_df['primary_feature'].isna().all() or len(churned_df['primary_feature'].unique()) == 0:
-                error_message("Could not attribute churn causes. Feature data may be missing.")
-                churned_df['primary_feature'] = 'Unknown'
-        except Exception as e:
-            error_message(f"Error attributing churn causes: {str(e)}")
-            churned_df['primary_feature'] = 'Unknown'
-        
-        # Filter UI
-        col_risk, col_tier = st.columns(2)
-        
-        with col_risk:
-            try:
-                # Always show all three risk categories, regardless of what's in churned_df
-                risk_options = ["All", "Low Risk", "Medium Risk", "High Risk"]
-                selected_risk = st.selectbox(
-                    "Filter by Risk Category:",
-                    options=risk_options,
-                    key="churn_analysis_risk_filter",
-                    help="Filter churned users by risk category"
-                )
-            except Exception as e:
-                error_message(f"Error creating risk filter: {str(e)}")
-                selected_risk = "All"
-        
-        with col_tier:
-            try:
-                if 'share_tier' in df.columns:  # Use full df, not churned_df
-                    # Get all possible tiers from full dataset
-                    all_tiers = sorted([t for t in df['share_tier'].dropna().unique().tolist() if pd.notna(t)])
-                    tier_options = ["All"] + all_tiers
-                    selected_tier = st.selectbox(
-                        "Filter by Tier:",
-                        options=tier_options,
-                        key="churn_analysis_tier_filter",
-                        help="Filter churned users by tier"
-                    )
+            if analyze_by != "None":
+                # Analyze By dropdown takes priority - uses group_by from Distribution dropdown
+                if analyze_by == "Age":
+                    chart = plot_age_by_risk_distribution(churned_df.copy(), group_by=group_by, debug=True)
+                elif analyze_by == "Gender":
+                    chart = plot_gender_by_risk_distribution(churned_df.copy(), group_by=group_by, debug=True)
+                elif analyze_by == "Transaction Amount":
+                    chart = plot_transaction_amount_by_risk_distribution(churned_df.copy(), group_by=group_by, debug=True)
+                elif analyze_by == "Top 5 Occupations":
+                    chart = plot_top_occupations_by_risk_distribution(churned_df.copy(), group_by=group_by, debug=True)
                 else:
-                    # Fallback: try churned_df if full df doesn't have it
-                    if 'share_tier' in churned_df.columns:
-                        tier_options = ["All"] + sorted([t for t in churned_df['share_tier'].dropna().unique().tolist() if pd.notna(t)])
-                        selected_tier = st.selectbox(
-                            "Filter by Tier:",
-                            options=tier_options,
-                            key="churn_analysis_tier_filter",
-                            help="Filter churned users by tier"
-                        )
-                    else:
-                        selected_tier = "All"
-            except Exception as e:
-                error_message(f"Error creating tier filter: {str(e)}")
-                selected_tier = "All"
-        
-        # Apply filters
-        try:
-            filtered_churned = churned_df.copy()
-            if selected_risk != "All":
-                filtered_churned = filtered_churned[filtered_churned['risk_category'] == selected_risk]
-            if selected_tier != "All" and 'share_tier' in filtered_churned.columns:
-                filtered_churned = filtered_churned[filtered_churned['share_tier'] == selected_tier]
-        except Exception as e:
-            error_message(f"Error applying filters: {str(e)}")
-            filtered_churned = churned_df.copy()
-        
-        # Display filtered counts
-        st.caption(f"Showing {len(filtered_churned):,} churned users (from {len(churned_df):,} total)")
-        
-        # Generate chart - always try to display, even if empty
-        try:
-            # Validate primary_feature column exists
-            if 'primary_feature' not in filtered_churned.columns:
-                error_message("Primary feature column missing. Cannot generate chart.")
-                # Show empty chart with message
-                empty_chart = {
-                    "title": {"text": "Churn Cause Analysis - No Data", "left": "center"},
-                    "xAxis": {"type": "category", "data": []},
-                    "yAxis": {"type": "value", "name": "Count"},
-                    "series": [{"type": "bar", "data": []}]
-                }
-                chart_container(
-                    "Churn Cause Analysis",
-                    empty_chart,
-                    height=400,
-                    subtitle="Primary feature column missing. Please check attribution process."
-                )
-            elif len(filtered_churned) == 0:
-                # Show empty chart with message
-                empty_chart = {
-                    "title": {"text": "Churn Cause Analysis - No Data", "left": "center"},
-                    "xAxis": {"type": "category", "data": []},
-                    "yAxis": {"type": "value", "name": "Count"},
-                    "series": [{"type": "bar", "data": []}]
-                }
-                chart_container(
-                    "Churn Cause Analysis",
-                    empty_chart,
-                    height=400,
-                    subtitle="No churned users match the selected filters. Please adjust your filter selections."
-                )
-                info_message("No churned users match the selected filters. Please adjust your filter selections.")
+                    chart = plot_risk_level_distribution(churned_df.copy(), debug=True)
+                chart_container("", chart, height=550)
             else:
-                # Check if all attributions are 'Unknown'
-                if 'primary_feature' in filtered_churned.columns:
-                    unique_features = filtered_churned['primary_feature'].dropna().unique()
-                    if len(unique_features) == 0 or (len(unique_features) == 1 and 'Unknown' in unique_features):
-                        warning_message("⚠️ All churned users were attributed as 'Unknown'. This may indicate missing feature data.")
-                
-                churn_cause_chart = plot_churn_cause_analysis(filtered_churned, debug=True)
-                chart_container(
-                    "Churn Cause Analysis",
-                    churn_cause_chart,
-                    height=400,
-                    subtitle="Primary feature driving churn for filtered users"
-                )
+                # Use Distribution dropdown for simple distribution view
+                if distribution_view == "Risk Level":
+                    if prob_col in churned_df.columns:
+                        risk_chart = plot_risk_level_distribution(churned_df.copy(), debug=True)
+                        chart_container("", risk_chart, height=550)
+                    else:
+                        error_message(f"Probability column not found.")
+                        empty_chart = {
+                            "title": {"text": "Risk Level Distribution - No Data", "left": "center"},
+                            "xAxis": {"type": "category", "data": []},
+                            "yAxis": {"type": "value", "name": "Count"},
+                            "series": [{"type": "bar", "data": []}]
+                        }
+                        chart_container("", empty_chart, height=550)
+                else:  # Tier view
+                    if 'share_tier' in churned_df.columns:
+                        tier_chart = plot_tier_distribution(churned_df.copy(), debug=True)
+                        chart_container("", tier_chart, height=550)
+                    else:
+                        error_message("Tier column 'share_tier' not found.")
+                        empty_chart = {
+                            "title": {"text": "Tier Distribution - No Data", "left": "center"},
+                            "xAxis": {"type": "category", "data": []},
+                            "yAxis": {"type": "value", "name": "Count"},
+                            "series": [{"type": "bar", "data": []}]
+                        }
+                        chart_container("", empty_chart, height=550)
         except Exception as e:
-            error_message(f"Could not generate churn cause analysis: {str(e)}")
-            import traceback
-            st.code(traceback.format_exc())
-            # Show empty chart even on error
+            error_message(f"Could not generate chart: {str(e)}")
             empty_chart = {
-                "title": {"text": "Churn Cause Analysis - Error", "left": "center"},
+                "title": {"text": "Distribution - Error", "left": "center"},
                 "xAxis": {"type": "category", "data": []},
                 "yAxis": {"type": "value", "name": "Count"},
                 "series": [{"type": "bar", "data": []}]
             }
-            chart_container(
-                "Churn Cause Analysis",
-                empty_chart,
-                height=400,
-                subtitle=f"Error generating chart: {str(e)}"
-            )
-    else:
-        # No churned users - show empty chart with message
-        info_message("No churned users found in the dataset. Churn cause analysis requires users with churn predictions.")
-        empty_chart = {
-            "title": {"text": "Churn Cause Analysis - No Churned Users", "left": "center"},
-            "xAxis": {"type": "category", "data": []},
-            "yAxis": {"type": "value", "name": "Count"},
-            "series": [{"type": "bar", "data": []}]
-        }
-        chart_container(
-            "Churn Cause Analysis",
-            empty_chart,
-            height=400,
-            subtitle="No churned users found. Please check prediction column values."
-        )
-    
-    vertical_space()
-    divider()
+            chart_container("", empty_chart, height=550)
     
     # ========== TOP AT-RISK USERS TABLE ==========
     section_header("Top At-Risk Users")
@@ -2995,7 +4180,7 @@ def render_page_risk_analysis(df: pd.DataFrame):
             display_df = top_risk_df.copy()
             display_df[prob_col] = (display_df[prob_col] * 100).round(2).astype(str) + '%'
             
-            styled_dataframe(display_df, title="Top 20 Users by Risk Probability")
+            styled_dataframe(display_df, title=None)
             
         except Exception as e:
             error_message(f"Could not generate top users table: {str(e)}")
@@ -3016,7 +4201,34 @@ def render_page_predictions(df: pd.DataFrame):
     - Churn tendency line chart on the right showing historical data and strategy projections
     - Interactive strategy selection
     """
-    page_header("Predictions & Scenarios", "STRATEGY FOR CHURN RISK BY TIER")
+    page_header("Predictions & Scenarios")
+    
+    # Apply global selectbox styling for this page - white background, black text, smaller size
+    st.markdown("""
+    <style>
+    .stSelectbox {
+        max-width: 180px !important;
+    }
+    .stSelectbox [data-baseweb="select"] {
+        background-color: #FFFFFF !important;
+        border: 1px solid #CCCCCC !important;
+        border-radius: 4px !important;
+        min-height: 36px !important;
+        max-height: 40px !important;
+    }
+    .stSelectbox [data-baseweb="select"] > div,
+    .stSelectbox [data-baseweb="select"] > div > div {
+        background-color: transparent !important;
+    }
+    .stSelectbox [data-baseweb="select"] * {
+        color: #000000 !important;
+        font-size: 0.85rem !important;
+    }
+    .stSelectbox [data-baseweb="select"] svg {
+        fill: #000000 !important;
+    }
+    </style>
+    """, unsafe_allow_html=True)
     
     # Initialize session state for strategy selection
     if 'selected_strategies' not in st.session_state:
@@ -3085,18 +4297,28 @@ def render_page_predictions(df: pd.DataFrame):
     STRATEGY_CALLS_PCT = 2  # +2% improvement
     STRATEGY_TRANSACTION_PCT = 5  # +5% improvement
     
-    # Strategy selection checkboxes (will be in cards)
-    strategy_calls_selected = st.session_state.get('strategy_calls_selected', False)
-    strategy_transaction_selected = st.session_state.get('strategy_transaction_selected', False)
+    # Strategy selection from checkboxes (4 categories)
+    strategy_tier = st.session_state.get('strategy_tier', False)
+    strategy_trans_amt = st.session_state.get('strategy_trans_amt', False)
+    strategy_antiguedad = st.session_state.get('strategy_antiguedad', False)
+    strategy_gender = st.session_state.get('strategy_gender', False)
+    
+    # Strategy percentages for each category
+    STRATEGY_TIER_PCT = 3
+    STRATEGY_TRANS_AMT_PCT = 2
+    STRATEGY_ANTIGUEDAD_PCT = 2
+    STRATEGY_GENDER_PCT = 4
     
     # Calculate combined effect
     combined_pct = 0
-    if strategy_calls_selected and strategy_transaction_selected:
-        combined_pct = STRATEGY_CALLS_PCT + STRATEGY_TRANSACTION_PCT  # Additive
-    elif strategy_calls_selected:
-        combined_pct = STRATEGY_CALLS_PCT
-    elif strategy_transaction_selected:
-        combined_pct = STRATEGY_TRANSACTION_PCT
+    if strategy_tier:
+        combined_pct += STRATEGY_TIER_PCT
+    if strategy_trans_amt:
+        combined_pct += STRATEGY_TRANS_AMT_PCT
+    if strategy_antiguedad:
+        combined_pct += STRATEGY_ANTIGUEDAD_PCT
+    if strategy_gender:
+        combined_pct += STRATEGY_GENDER_PCT
     
     # Forecast horizon selector
     forecast_horizon = st.selectbox(
@@ -3104,7 +4326,7 @@ def render_page_predictions(df: pd.DataFrame):
         [3, 6, 12],
         index=1,
         key='strategy_forecast_horizon',
-        help="How many months to forecast into the future"
+        label_visibility="collapsed"
     )
     
     vertical_space()
@@ -3113,79 +4335,57 @@ def render_page_predictions(df: pd.DataFrame):
     col_left, col_right = st.columns([1, 2])  # 33% left, 67% right
     
     with col_left:
-        st.markdown("### Strategy Cards")
-        vertical_space(1)
+        st.markdown("<p style='color: #003366; font-weight: 600; font-size: 1.75rem; border-bottom: 2px solid #E0E0E0; margin-bottom: 0.5rem; padding-bottom: 0.5rem;'>Strategy Cards</p>", unsafe_allow_html=True)
         
-        # Risk Card (always shown, not selectable)
+        # At Risk Card (always shown, no checkbox)
         strategy_card(
             percentage=f"{int(risk_percentage)}%",
-            title="At risk filtered by",
+            title="At Risk",
             badge_text="Tier Filter" if tier_filter_active else None,
-            color=COLORS['danger'],  # Red
+            color=COLORS['danger'],
             bar_percentage=min(risk_percentage, 100),
-            clickable=False
+            clickable=False,
+            compact=True
         )
         
-        vertical_space(1)
-        
-        # Strategy for Calls - with checkbox
-        col_check_calls, col_card_calls = st.columns([0.1, 0.9])
-        with col_check_calls:
-            calls_key = "strategy_calls_checkbox"
-            strategy_calls_checked = st.checkbox(
-                " ",
-                value=strategy_calls_selected,
-                key=calls_key,
-                label_visibility="collapsed"
-            )
-            if strategy_calls_checked != strategy_calls_selected:
-                st.session_state.strategy_calls_selected = strategy_calls_checked
+        # Helper function to create a card with checkbox inside
+        def strategy_card_with_checkbox(pct: str, title: str, color: str, session_key: str, checkbox_key: str):
+            """Create a card with checkbox visually inside."""
+            # Card with minimal margin, full width
+            st.markdown(f'''
+            <div style="background-color: white; padding: 0.5rem 0.8rem 0.5rem 2.2rem; border-radius: 6px; border: 1px solid #E0E0E0; margin-bottom: -1.2rem; box-shadow: 0 1px 3px rgba(0,0,0,0.08); height: 65px; display: flex; flex-direction: column; justify-content: center; width: 100%;">
+                <div style="font-size: 1.5rem; font-weight: 700; color: {color}; line-height: 1.2;">{pct}</div>
+                <div style="font-size: 0.8rem; color: #333333; font-weight: 500;">{title}</div>
+            </div>
+            ''', unsafe_allow_html=True)
+            checked = st.checkbox(" ", value=st.session_state.get(session_key, False), key=checkbox_key, label_visibility="collapsed")
+            if checked != st.session_state.get(session_key, False):
+                st.session_state[session_key] = checked
                 st.rerun()
+            return checked
         
-        with col_card_calls:
-            strategy_card(
-                percentage=f"+{STRATEGY_CALLS_PCT}%",
-                title="Strategy for Calls",
-                color=COLORS['info'],  # Blue
-                bar_percentage=STRATEGY_CALLS_PCT * 5,  # Scale for visual bar (2% = 10% bar)
-                clickable=True
-            )
+        # CSS to position checkboxes inside cards and minimize spacing
+        st.markdown("""
+        <style>
+        /* Pull checkbox up into the card and eliminate its space */
+        [data-testid="stCheckbox"] {
+            position: relative;
+            top: -55px;
+            left: 6px;
+            margin-bottom: -28px !important;
+        }
+        /* Remove extra padding from column */
+        [data-testid="column"] > div {
+            padding: 0 !important;
+        }
+        </style>
+        """, unsafe_allow_html=True)
         
-        vertical_space(1)
-        
-        # Strategy for Transaction - with checkbox
-        col_check_trans, col_card_trans = st.columns([0.1, 0.9])
-        with col_check_trans:
-            transaction_key = "strategy_transaction_checkbox"
-            strategy_transaction_checked = st.checkbox(
-                " ",
-                value=strategy_transaction_selected,
-                key=transaction_key,
-                label_visibility="collapsed"
-            )
-            if strategy_transaction_checked != strategy_transaction_selected:
-                st.session_state.strategy_transaction_selected = strategy_transaction_checked
-                st.rerun()
-        
-        with col_card_trans:
-            strategy_card(
-                percentage=f"+{STRATEGY_TRANSACTION_PCT}%",
-                title="Strategy for Transaction",
-                color="#2C3E50",  # Darker blue
-                bar_percentage=STRATEGY_TRANSACTION_PCT * 5,  # Scale for visual bar
-                clickable=True
-            )
-        
-        # All Together (only show if at least one strategy selected)
-        if combined_pct > 0:
-            vertical_space(1)
-            strategy_card(
-                percentage=f"+{combined_pct}%",
-                title="All together",
-                color=COLORS['success'],  # Green
-                bar_percentage=combined_pct * 5,  # Scale for visual bar
-                clickable=True
-            )
+        # 4 Strategy Cards with checkbox inside
+        tier_checked = strategy_card_with_checkbox("+3%", "Tier", "#3498DB", "strategy_tier", "strategy_tier_cb")
+        trans_amt_checked = strategy_card_with_checkbox("+2%", "Transaction Amount", "#2C3E50", "strategy_trans_amt", "strategy_trans_amt_cb")
+        antiguedad_checked = strategy_card_with_checkbox("+2%", "Antiguedad", "#1ABC9C", "strategy_antiguedad", "strategy_antiguedad_cb")
+        gender_checked = strategy_card_with_checkbox("+4%", "Gender", "#9B59B6", "strategy_gender", "strategy_gender_cb")
     
     with col_right:
         # Load pre-processed monthly churn for predictions
@@ -3196,23 +4396,16 @@ def render_page_predictions(df: pd.DataFrame):
                 # Note: reduction_pct should be positive - it represents churn reduction (improvement)
                 strategies_list = []
                 
-                if strategy_calls_selected:
-                    strategies_list.append({
-                        "name": "Strategy for Calls",
-                        "reduction_pct": STRATEGY_CALLS_PCT  # Positive = reduction in churn = improvement
-                    })
+                if strategy_tier:
+                    strategies_list.append({"name": "Tier", "reduction_pct": STRATEGY_TIER_PCT})
+                if strategy_trans_amt:
+                    strategies_list.append({"name": "Transaction Amount", "reduction_pct": STRATEGY_TRANS_AMT_PCT})
+                if strategy_antiguedad:
+                    strategies_list.append({"name": "Antiguedad", "reduction_pct": STRATEGY_ANTIGUEDAD_PCT})
+                if strategy_gender:
+                    strategies_list.append({"name": "Gender", "reduction_pct": STRATEGY_GENDER_PCT})
                 
-                if strategy_transaction_selected:
-                    strategies_list.append({
-                        "name": "Strategy for Transaction",
-                        "reduction_pct": STRATEGY_TRANSACTION_PCT  # Positive = reduction in churn = improvement
-                    })
-                
-                if combined_pct > 0 and len(strategies_list) > 1:
-                    strategies_list.append({
-                        "name": "All together",
-                        "reduction_pct": combined_pct  # Positive = reduction in churn = improvement
-                    })
+                # No need to add "All Combined" - strategies are automatically combined in the chart
                 
                 # Generate strategy chart - use preprocessed monthly churn data
                 strategy_chart = plot_total_users_tendency_with_strategies(
@@ -3229,11 +4422,12 @@ def render_page_predictions(df: pd.DataFrame):
                         "textStyle": {"fontSize": 18, "fontWeight": "bold"}
                     }
                 
+                st.markdown("<p style='color: #003366; font-weight: 600; font-size: 1.75rem; border-bottom: 2px solid #E0E0E0; margin-bottom: 1rem; padding-bottom: 0.5rem;'>Churn</p>", unsafe_allow_html=True)
+                st.markdown("<p style='color: #666666; font-size: 0.9rem; margin-top: -0.5rem; margin-bottom: 0.5rem;'>Line tendency describing the application for each strategy</p>", unsafe_allow_html=True)
                 chart_container(
-                    "CHURN",
+                    "",
                     strategy_chart,
-                    height=500,
-                    subtitle="Line tendency describing the application for each strategy"
+                    height=500
                 )
             except Exception as e:
                 warning_message(f"Could not generate strategy chart: {str(e)}")
@@ -3354,43 +4548,38 @@ def main():
         st.sidebar.info("Dashboard will calculate data in real-time (slower but works).")
     
     # ========== DATA LOADING SECTION ==========
-    st.sidebar.markdown("---")
-    uploaded_file = file_uploader_section()
-    
-    # Determine data path
-    if uploaded_file:
+    # Handle file upload from page 1 (if any)
+    uploaded_file = None
+    if 'page1_uploaded_file' in st.session_state and st.session_state.page1_uploaded_file:
+        uploaded_file = st.session_state.page1_uploaded_file
         # Save uploaded file temporarily
         temp_path = Path("temp_uploaded_data.csv")
         try:
             with open(temp_path, "wb") as f:
                 f.write(uploaded_file.getbuffer())
             data_path = str(temp_path)
-            st.sidebar.success(f"Using uploaded file: {uploaded_file.name}")
+            st.session_state.page1_file_processed = True
+            st.session_state.current_data_path = data_path
         except Exception as e:
-            st.sidebar.error(f"Error saving uploaded file: {str(e)}")
+            st.error(f"Error saving uploaded file: {str(e)}")
             data_path = "ReferenceFiles/pase_integrada (3).csv"
+            st.session_state.current_data_path = data_path
     else:
         data_path = "ReferenceFiles/pase_integrada (3).csv"
+        st.session_state.current_data_path = data_path
     
     # Load transaction data (for fallback calculation if pre-processed data not available)
     # Note: We load a sample for quick checks, but full preprocessing will load complete dataset
     transaction_df = None
     trans_error = None
+    transaction_file_path = "ReferenceFiles/combined_transactions (1).csv"
     
     try:
-        transaction_df, trans_error = load_transaction_data_safe(
-            "ReferenceFiles/combined_transactions (1).csv"
-        )
-        if trans_error:
-            st.sidebar.warning(f"⚠️ {trans_error}")
-            st.sidebar.caption("Note: Full dataset will be loaded during preprocessing if needed")
-        elif transaction_df is not None and len(transaction_df) > 0:
-            st.sidebar.success(f"✓ Transaction data available: {len(transaction_df):,} rows (sample)")
-            st.sidebar.caption("Dashboard will auto-run preprocessing if data is missing")
+        transaction_df, trans_error = load_transaction_data_safe(transaction_file_path)
+        # Lowkey mention - no detailed messages
     except Exception as e:
-        st.sidebar.error(f"❌ Could not load transaction data: {str(e)}")
-        st.sidebar.caption("Preprocessing may still work if files exist")
         # Continue anyway - dashboard will try to use pre-processed data or show messages
+        pass
     
     # Load data with spinner
     with loading_spinner("Loading data and running predictions..."):
@@ -3404,12 +4593,6 @@ def main():
         if df is None:
             error_message("Failed to load data")
             st.stop()
-        
-        # Success message - subtle but visible
-        st.markdown(
-            f"<p style='color: #000000; font-size: 0.875rem; margin-bottom: 0.25rem;'>✓ Data loaded: {len(df):,} users analyzed</p>",
-            unsafe_allow_html=True
-        )
     
     # ========== PAGE ROUTING ==========
     # Route to the appropriate page based on navigation selection
